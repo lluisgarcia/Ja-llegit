@@ -15,6 +15,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, Vec
 use std::{
     cell::RefCell,
     collections::HashMap,
+    ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
     sync::mpsc::Sender,
@@ -35,6 +36,11 @@ struct Import {
 const PICTURES_ON_SCREEN: usize = 200;
 const PICTURES: usize = 400;
 
+/// How long the search list must be still before looking for its covers, so
+/// that half-typed words and passing rows are not looked up.
+const STILL: Duration = Duration::from_secs(1);
+
+const SEARCH: i32 = 0;
 const YEARS: i32 = 1;
 const AUTHORS: i32 = 2;
 
@@ -48,6 +54,9 @@ struct State {
     /// What is chosen in the "By year" and "By author" tabs.
     year: Option<i32>,
     author: Option<String>,
+    /// Rows of the search list on screen, and those that hold a picture.
+    rows: Range<usize>,
+    rows_with_covers: Range<usize>,
     /// Covers already read from disk.
     pictures: HashMap<String, slint::Image>,
     /// The cover as it is in the editor, and whether it was changed there.
@@ -59,6 +68,7 @@ pub struct App {
     pub ui: AppWindow,
     state: RefCell<State>,
     toast: Timer,
+    still: Timer,
     finder: Sender<Job>,
     reader: Sender<Vec<String>>,
 }
@@ -132,6 +142,8 @@ impl App {
         let covers_dir = storage.covers();
         let state = RefCell::new(State { library, storage, lang, deleted: None, import: None, year: None,
             author: None,
+            rows: 0..0,
+            rows_with_covers: 0..0,
             pictures: HashMap::new(),
             editor_cover: None,
             editor_cover_changed: false,
@@ -147,7 +159,7 @@ impl App {
             let show = move |ui: AppWindow| ui.invoke_cover_loaded(file.into(), slint::Image::from_rgb8(pixels));
             let _ = weak.upgrade_in_event_loop(show);
         });
-        let app = Rc::new(App { ui, state, toast: Timer::default(), finder, reader });
+        let app = Rc::new(App { ui, state, toast: Timer::default(), still: Timer::default(), finder, reader });
         app.connect();
         app.show_settings();
         app.refresh();
@@ -168,6 +180,7 @@ impl App {
             }};
         }
         on!(on_search, |app| app.refresh());
+        on!(on_rows_moved, |app, first, count| app.rows_moved(first, count));
         on!(on_tab_changed, |app| app.refresh());
         on!(on_setting_chosen, |app, name, value| app.choose_setting(&name, &value));
         on!(on_show_licences, |app| app.show_licences());
@@ -221,7 +234,7 @@ impl App {
         ui.set_version(state.lang.fill("version", &[("n", env!("CARGO_PKG_VERSION"))]).into());
     }
 
-    fn choose_setting(&self, name: &str, value: &str) {
+    fn choose_setting(self: &Rc<Self>, name: &str, value: &str) {
         {
             let mut state = self.state.borrow_mut();
             if state.library.set_setting(name, value).is_err() {
@@ -252,22 +265,86 @@ impl App {
     }
 
     /// Shows the current tab again, after any change.
-    fn refresh(&self) {
+    fn refresh(self: &Rc<Self>) {
         self.ui.set_library_empty(self.state.borrow().library.is_empty());
         match self.ui.get_tab() {
             YEARS => self.show_years(),
             AUTHORS => self.show_authors(),
-            _ => return self.show_search(),
+            _ => self.show_search(),
         }
         self.show_covers(true);
-        self.find_covers();
+        if self.ui.get_tab() == SEARCH {
+            self.find_covers_when_still();
+        } else {
+            self.find_covers();
+        }
+    }
+
+    fn rows_moved(self: &Rc<Self>, first: i32, count: i32) {
+        let first = first.max(0) as usize;
+        self.state.borrow_mut().rows = first..first + count.max(0) as usize;
+        if self.ui.get_tab() == SEARCH {
+            self.show_covers(true);
+            self.find_covers_when_still();
+        }
+    }
+
+    fn find_covers_when_still(self: &Rc<Self>) {
+        let app = Rc::downgrade(self);
+        self.still.start(TimerMode::SingleShot, STILL, move || {
+            if let Some(app) = app.upgrade() {
+                app.find_covers();
+            }
+        });
     }
 
     // ----- Covers -----
 
-    /// Puts the covers already in memory on the tiles and, if told to, asks for
+    /// Puts the covers already in memory on screen and, if told to, asks for
     /// the rest.
     fn show_covers(&self, read_missing: bool) {
+        let mut missing =
+            if self.ui.get_tab() == SEARCH { self.show_row_covers() } else { self.show_tile_covers() };
+        missing.truncate(PICTURES_ON_SCREEN);
+        if read_missing && !missing.is_empty() {
+            let _ = self.reader.send(missing);
+        }
+    }
+
+    /// Only the rows near the ones on screen hold a picture: the list may have
+    /// thousands. Returns the files still to be read.
+    fn show_row_covers(&self) -> Vec<String> {
+        let state = &mut *self.state.borrow_mut();
+        let rows = self.ui.get_books();
+        let Range { start, end } = state.rows;
+        let count = end - start;
+        let near = start.saturating_sub(count)..(end + count).min(rows.row_count());
+        for i in state.rows_with_covers.clone().filter(|i| !near.contains(i)) {
+            if let Some(mut row) = rows.row_data(i).filter(|r| r.has_cover) {
+                row.has_cover = false;
+                row.cover = slint::Image::default();
+                rows.set_row_data(i, row);
+            }
+        }
+        state.rows_with_covers = near.clone();
+        let mut missing = Vec::new();
+        // Those on screen first.
+        for i in (start..near.end).chain(near.start..start) {
+            let Some(mut row) = rows.row_data(i).filter(|r| !r.has_cover) else { continue };
+            let book = row.readings.row_data(0).and_then(|r| state.library.get(r.id.into()));
+            let Some(file) = book.and_then(|b| state.library.cover_file(b)) else { continue };
+            if let Some(picture) = state.pictures.get(file) {
+                row.has_cover = true;
+                row.cover = picture.clone();
+                rows.set_row_data(i, row);
+            } else {
+                missing.push(file.to_string());
+            }
+        }
+        missing
+    }
+
+    fn show_tile_covers(&self) -> Vec<String> {
         let state = self.state.borrow();
         let tiles = self.ui.get_tiles();
         let mut missing = Vec::new();
@@ -284,10 +361,7 @@ impl App {
                 tiles.set_row_data(i, tile);
             }
         }
-        missing.truncate(PICTURES_ON_SCREEN);
-        if read_missing && !missing.is_empty() {
-            let _ = self.reader.send(missing);
-        }
+        missing
     }
 
     /// Looks on the internet for the covers missing on screen.
@@ -296,8 +370,14 @@ impl App {
         let today = Local::now().date_naive();
         let mut books = Vec::new();
         if self.ui.get_covers() {
-            let on_screen = self.ui.get_tiles();
-            let wanted = on_screen.iter().filter_map(|t| state.library.get(t.id.into()));
+            let ids: Vec<i32> = if self.ui.get_tab() == SEARCH {
+                let rows = self.ui.get_books();
+                let on_screen = state.rows.clone().filter_map(|i| rows.row_data(i));
+                on_screen.filter_map(|r| r.readings.row_data(0)).map(|r| r.id).collect()
+            } else {
+                self.ui.get_tiles().iter().map(|t| t.id).collect()
+            };
+            let wanted = ids.into_iter().filter_map(|id| state.library.get(id.into()));
             books.extend(
                 wanted
                     .filter(|b| state.library.needs_cover(b, today))
@@ -331,9 +411,7 @@ impl App {
             }
             state.pictures.insert(file.into(), picture);
         }
-        if self.ui.get_tab() != 0 {
-            self.show_covers(false);
-        }
+        self.show_covers(false);
         self.show_editor_cover();
     }
 
@@ -448,7 +526,7 @@ impl App {
         ui.set_tiles(model(state.library.by_author(&author.key).iter().map(tile).collect()));
     }
 
-    fn select_group(&self, index: i32) {
+    fn select_group(self: &Rc<Self>, index: i32) {
         {
             let state = &mut *self.state.borrow_mut();
             let index = index.max(0) as usize;
@@ -749,7 +827,7 @@ impl App {
         ui.set_import_rows(model(import.lines.iter().map(|l| import_row(l, lang)).collect()));
     }
 
-    fn run_import(&self) {
+    fn run_import(self: &Rc<Self>) {
         if self.save_import() {
             self.refresh();
         }
@@ -823,6 +901,10 @@ fn book_row(g: &Group, lang: Lang) -> BookRow {
         author: author_or_unknown(&last.author, lang),
         read: lang.read_in(&g.years()).into(),
         readings: model(g.readings.iter().map(reading).collect()),
+        initial: initial(&last.title),
+        hue: hue(&last.title),
+        cover: slint::Image::default(),
+        has_cover: false,
     }
 }
 
@@ -838,6 +920,11 @@ fn hue(title: &str) -> f32 {
     // FNV-1a hash.
     let hash = key(title).bytes().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
     (hash % 360) as f32
+}
+
+/// The first letter of the title, skipping signs such as "¿".
+fn initial(title: &str) -> SharedString {
+    title.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default().into()
 }
 
 fn tile(book: &Book, note: String, lang: Lang) -> Tile {

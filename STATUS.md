@@ -10,7 +10,7 @@ Where the work stands, so that it can be resumed at any time.
 - [x] 4. Covers: Open Library, generated, chosen by the user
 - [x] 5. Release build, README, licence
 
-Version 1.0.0 is ready. Next: whatever Lluis finds when importing the real list.
+Version 1.1.0 is ready: covers also in the search list. Next: whatever Lluis finds when importing the real list.
 After changing the dependencies, run `python tools/third_party.py`: the About
 window shows that file. No contact email for Open Library (decided by Lluis).
 
@@ -57,8 +57,11 @@ window shows that file. No contact email for Open Library (decided by Lluis).
 - Import and Export are in Settings, to keep the main screen simple.
 - Covers follow the rules of Open Library: a descriptive User-Agent, only the
   books on screen, one search per author when possible, one request every 3
-  seconds, at most 150 books a day, and silence after an error. Answers are kept
+  seconds, at most 150 books a day, and silence after an error. The search list waits
+  until it has been still for one second. Answers are kept
   in the table `covers`; a book not found is tried again after 60 days.
+- In the search list only the rows near the screen hold a picture, so that long
+  lists do not fill the memory.
 - `books.cover`: NULL = automatic, "" = drawn by choice, otherwise an image of
   the user, shared by all the readings of the book.
 - After an internal error the app writes `data/error.log`, explains and closes.

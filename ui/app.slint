@@ -3,12 +3,15 @@ import { Tr } from "tr.slint";
 import { Theme } from "theme.slint";
 import { Label, Btn, Field, Dialog } from "parts.slint";
 import { SettingsDialog, AboutDialog, Language } from "settings.slint";
-import { GeneratedCover, Browse, GroupItem, Tile } from "browse.slint";
+import { GeneratedCover, SmallCover, Browse, GroupItem, Tile } from "browse.slint";
 
 export { Tr, Theme }
 
 export struct Reading { id: int, label: string }
-export struct BookRow { title: string, author: string, read: string, readings: [Reading] }
+export struct BookRow {
+    title: string, author: string, read: string, readings: [Reading],
+    initial: string, hue: float, cover: image, has-cover: bool,
+}
 export struct ImportRow { row: string, title: string, author: string, year: string, format: string, status: string, ok: bool }
 
 component BookCard inherits Rectangle {
@@ -17,7 +20,7 @@ component BookCard inherits Rectangle {
     callback edit(int);
     callback read-again(int);
 
-    height: Theme.px(92);
+    height: Theme.px(92);  // As `row-height` in the search list.
     Rectangle {
         x: 0;
         y: Theme.px(4);
@@ -28,9 +31,21 @@ component BookCard inherits Rectangle {
         border-width: 1px;
         border-color: Theme.line;
         HorizontalLayout {
-            padding-left: Theme.px(18);
+            padding-left: Theme.px(8);
             padding-right: Theme.px(14);
             spacing: Theme.px(8);
+            VerticalLayout {
+                alignment: center;
+                padding-right: Theme.px(6);
+                SmallCover {
+                    width: Theme.px(48);
+                    height: Theme.px(70);
+                    initial: book.initial;
+                    hue: book.hue;
+                    cover: book.cover;
+                    has-cover: book.has-cover;
+                }
+            }
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
@@ -151,6 +166,7 @@ export component AppWindow inherits Window {
     in property <string> count;
     in property <bool> library-empty;
     callback search();
+    callback rows-moved(/* first on screen */ int, /* how many */ int);
     callback add-book();
     callback edit-book(int);
     callback read-again(int);
@@ -288,7 +304,12 @@ export component AppWindow inherits Window {
                     }
                     if root.books.length > 0: Label { text: root.count; color: Theme.soft-text; }
                     if root.books.length > 0: ListView {
+                        property <length> row-height: Theme.px(92);
+                        property <int> first: floor(-self.content-y / row-height);
+                        property <int> rows: ceil(self.visible-height / row-height) + 1;
                         vertical-stretch: 1;
+                        changed first => { root.rows-moved(self.first, self.rows); }
+                        changed rows => { root.rows-moved(self.first, self.rows); }
                         for book in root.books: BookCard {
                             book: book;
                             enabled: root.free;

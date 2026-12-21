@@ -10,7 +10,7 @@ use slint::{
     ComponentHandle, LogicalPosition, Model, SharedString, Timer, TimerMode,
     platform::{Key, PointerEventButton, WindowEvent},
 };
-use std::{cell::RefCell, collections::VecDeque, fs, path::Path, rc::Rc, time::{Duration, Instant}};
+use std::{cell::{Cell, RefCell}, collections::VecDeque, fs, path::Path, rc::Rc, time::{Duration, Instant}};
 
 type Step = Box<dyn FnOnce(&Rc<App>)>;
 
@@ -90,7 +90,11 @@ fn main() {
         }
         a.ui.set_toast("".into());
     }));
-    step(Box::new(|a| shot(a, "02-list")));
+    step(Box::new(|_| {}));
+    step(Box::new(|a| {
+        assert!(a.ui.get_books().iter().any(|b| b.has_cover), "the search list shows covers");
+        shot(a, "02-list");
+    }));
     // The search box has the focus from the start.
     step(Box::new(|a| typing(a, "CAMI")));
     step(Box::new(|a| {
@@ -308,12 +312,10 @@ fn online(app: Rc<App>) {
     }
     app.ui.set_toast("".into());
     app.ui.invoke_setting_chosen("covers".into(), "on".into());
-    app.ui.set_tab(1);
-    app.ui.invoke_tab_changed();
     let runner = app.clone();
     Timer::single_shot(Duration::from_secs(25), move || {
         shot(&runner, "30-online");
-        let found = runner.ui.get_tiles().iter().filter(|t| t.has_cover).count();
+        let found = covers_held(&runner);
         println!("{found} covers found");
         slint::quit_event_loop().unwrap();
     });
@@ -322,7 +324,47 @@ fn online(app: Rc<App>) {
 
 /// Times each view with 3,000 books: the work of the app plus a full redraw.
 fn measure(app: Rc<App>) {
-    let runner = app.clone();
+    // A long scroll, one turn of the wheel at a time, as a person would do it.
+    let (runner, turns, slowest) = (app.clone(), Cell::new(0), Cell::new(Duration::ZERO));
+    let wheel = Rc::new(Timer::default());
+    let stop = wheel.clone();
+    let (opened, paused) = (Instant::now(), Cell::new(None::<Instant>));
+    wheel.start(TimerMode::Repeated, Duration::from_millis(5), move || {
+        if opened.elapsed() < Duration::from_millis(800) {
+            return; // The window is not drawn yet.
+        }
+        // Among the books of 1996, the only ones with covers, stop for a while.
+        if turns.get() == 270 && paused.get().is_none_or(|t| t.elapsed() < Duration::from_millis(500)) {
+            paused.set(paused.get().or(Some(Instant::now())));
+            return;
+        }
+        if turns.get() == 270 {
+            let held = covers_held(&runner);
+            println!("rows holding a cover: {held}");
+            assert!((5..40).contains(&held));
+            shot(&runner, "17-many-scrolled");
+        }
+        let position = LogicalPosition::new(400.0, 450.0);
+        let start = Instant::now();
+        runner.ui.window().dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -600.0 });
+        runner.ui.window().take_snapshot().unwrap();
+        slowest.set(slowest.get().max(start.elapsed()));
+        turns.set(turns.get() + 1);
+        if turns.get() == 300 {
+            stop.stop();
+            println!("scrolling: slowest step {} ms", slowest.get().as_millis());
+            assert_eq!(covers_held(&runner), 0, "rows off screen let go of their covers");
+            measure_views(runner.clone());
+        }
+    });
+    app.ui.run().unwrap();
+}
+
+fn covers_held(a: &App) -> usize {
+    a.ui.get_books().iter().filter(|b| b.has_cover).count()
+}
+
+fn measure_views(runner: Rc<App>) {
     Timer::single_shot(Duration::from_millis(800), move || {
         let a = &runner;
         let time = |name: &str, action: &dyn Fn()| {
@@ -346,5 +388,4 @@ fn measure(app: Rc<App>) {
         shot(a, "16-many");
         slint::quit_event_loop().unwrap();
     });
-    app.ui.run().unwrap();
 }

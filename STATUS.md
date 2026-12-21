@@ -25,6 +25,8 @@ window shows that file. No contact email for Open Library (decided by Lluis).
   `cargo test real_open -- --ignored` does it without a window.
 - `cargo run --example icon` makes `assets/icon.ico` again from `icon.svg`.
 - `cargo build --release` makes `target/release/JaLlegit.exe`.
+- `python tools/release.py` packs the app for GitHub in `release/`;
+  `--with-list` also makes a private one with the list beside the .exe.
 - The variable `JA_LLEGIT_DATA` chooses another data folder.
 
 ## Where things are

@@ -25,8 +25,10 @@ my mother, who has read more than a thousand.
 
 ## Use it
 
-There is nothing to install. Put `JaLlegit.exe` in a folder of its own, where
-you can write (not in `Program Files`), and open it. It needs 64-bit Windows 10
+Download the .zip from
+[Releases](https://github.com/lluisgarcia/Ja-llegit/releases/latest) and extract
+it. There is nothing to install: keep the folder where you can write (not in
+`Program Files`) and open `JaLlegit.exe`. It needs 64-bit Windows 10
 or 11.
 
 The .exe is not signed, so Windows may show a warning the first time.

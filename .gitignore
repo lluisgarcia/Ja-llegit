@@ -22,3 +22,7 @@ screenshots/
 desktop.ini
 Desktop.ini
 Thumbs.db
+
+# Packed files for GitHub and for family: see tools/release.py
+/release/
+*.zip

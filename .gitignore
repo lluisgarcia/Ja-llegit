@@ -1,0 +1,19 @@
+# Build output
+target/
+
+# Personal data: never commit
+data/
+backups/
+covers/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.xlsx
+*.xls
+
+# Local screenshots and logs
+screenshots/
+*.log

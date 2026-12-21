@@ -1,0 +1,399 @@
+import { ListView, ComboBox, CheckBox } from "std-widgets.slint";
+import { Tr } from "tr.slint";
+import { Theme } from "theme.slint";
+import { Label, Btn, Field, Dialog } from "parts.slint";
+
+export { Tr, Theme }
+
+export struct Reading { id: int, label: string }
+export struct BookRow { title: string, author: string, read: string, readings: [Reading] }
+export struct ImportRow { row: string, title: string, author: string, year: string, status: string, ok: bool }
+
+component BookCard inherits Rectangle {
+    in property <BookRow> book;
+    in property <bool> enabled;
+    callback edit(int);
+    callback read-again(int);
+
+    height: Theme.px(92);
+    Rectangle {
+        x: 0;
+        y: Theme.px(4);
+        width: parent.width - 14px;  // Room for the scroll bar.
+        height: parent.height - Theme.px(8);
+        background: Theme.card;
+        border-radius: Theme.px(10);
+        border-width: 1px;
+        border-color: Theme.line;
+        HorizontalLayout {
+            padding-left: Theme.px(18);
+            padding-right: Theme.px(14);
+            spacing: Theme.px(8);
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Label { text: book.title; font-size: Theme.px(18); font-weight: 600; overflow: elide; }
+                Label { text: book.author; color: Theme.soft-text; overflow: elide; }
+                Label { text: book.read; color: Theme.accent; font-weight: 600; overflow: elide; }
+            }
+            // One button for each reading: it opens that reading.
+            for reading in book.readings: VerticalLayout {
+                alignment: center;
+                Btn {
+                    text: reading.label;
+                    enabled: root.enabled;
+                    clicked => { root.edit(reading.id); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Btn {
+                    text: "+ " + Tr.read_again;
+                    enabled: root.enabled;
+                    clicked => { root.read-again(book.readings[0].id); }
+                }
+            }
+        }
+    }
+}
+
+component ColumnChoice inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> columns;
+    in-out property <int> index;
+    callback changed-by-user();
+    spacing: Theme.px(4);
+    horizontal-stretch: 1;
+    Label { text: root.label; }
+    ComboBox {
+        model: root.columns;
+        current-index <=> root.index;
+        accessible-label: root.label;
+        selected => { root.changed-by-user(); }
+    }
+}
+
+component Cell inherits Label {
+    vertical-alignment: center;
+    overflow: elide;
+    min-width: 0px;
+}
+
+component ImportTable inherits Rectangle {
+    in property <[ImportRow]> rows;
+    vertical-stretch: 1;
+    background: Theme.card;
+    border-radius: Theme.px(8);
+    border-width: 1px;
+    border-color: Theme.line;
+    ListView {
+        for r in root.rows: Rectangle {
+            height: Theme.px(32);
+            HorizontalLayout {
+                padding-left: Theme.px(12);
+                padding-right: Theme.px(16);
+                spacing: Theme.px(10);
+                Cell { text: r.row; width: Theme.px(76); color: Theme.soft-text; }
+                Cell { text: r.title; horizontal-stretch: 3; preferred-width: 0px; }
+                Cell { text: r.author; horizontal-stretch: 2; preferred-width: 0px; }
+                Cell { text: r.year; width: Theme.px(90); }
+                Cell { text: r.status; width: Theme.px(270); color: r.ok ? Theme.accent : Theme.danger; }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: Tr.app_name;
+    preferred-width: 1000px;
+    preferred-height: 700px;
+    min-width: 640px;
+    min-height: 480px;
+    background: Theme.background;
+    default-font-size: Theme.px(15);
+
+    // Search
+    in-out property <string> query;
+    in property <[BookRow]> books;
+    in property <string> count;
+    in property <bool> library-empty;
+    callback search();
+    callback add-book();
+    callback edit-book(int);
+    callback read-again(int);
+
+    // Editor
+    in-out property <bool> editor-open;
+    in-out property <int> editor-id;
+    in-out property <string> editor-title;
+    in-out property <string> editor-author;
+    in-out property <string> editor-year;
+    in-out property <bool> editor-digital;
+    in-out property <string> editor-note;
+    in-out property <string> editor-error;
+    in-out property <bool> editor-duplicate;
+    callback editor-changed();
+    callback editor-step-year(int);
+    callback editor-save(/* even if duplicate */ bool);
+    callback ask-delete();
+
+    // Delete, messages
+    in-out property <bool> delete-open;
+    in property <string> delete-text;
+    callback confirm-delete();
+    in-out property <string> toast;
+    in-out property <bool> toast-undo;
+    callback undo();
+    in-out property <string> message;
+
+    // Import and export
+    in-out property <bool> import-open;
+    in-out property <bool> import-finished;
+    in property <[string]> import-sheets;
+    in-out property <int> import-sheet;
+    in property <[string]> import-columns;
+    in-out property <int> map-title;
+    in-out property <int> map-author;
+    in-out property <int> map-year;
+    in-out property <int> map-format;
+    in-out property <bool> import-header;
+    in property <[ImportRow]> import-rows;
+    in property <string> import-summary;
+    in property <string> import-button;
+    in property <bool> import-possible;
+    callback import-file();
+    callback export-file();
+    callback import-sheet-changed();
+    callback import-header-changed();
+    callback import-mapping-changed();
+    callback import-run();
+
+    // Nothing is open over the search screen.
+    property <bool> free: !editor-open && !delete-open && !import-open && message == "";
+    changed free => { if (free) { search-field.focus(); } }
+    forward-focus: search-field;
+
+    VerticalLayout {
+        padding: Theme.px(20);
+        spacing: Theme.px(12);
+        HorizontalLayout {
+            spacing: Theme.px(8);
+            Label { text: Tr.app_name; font-size: Theme.px(26); font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+            Btn { text: Tr.import; enabled: root.free; clicked => { root.import-file(); } }
+            Btn { text: Tr.export; enabled: root.free && !root.library-empty; clicked => { root.export-file(); } }
+            Btn { text: "+ " + Tr.add_book; primary: true; enabled: root.free; clicked => { root.add-book(); } }
+        }
+        HorizontalLayout {
+            spacing: Theme.px(8);
+            search-field := Field {
+                horizontal-stretch: 1;
+                size: 20;
+                text <=> root.query;
+                label: Tr.search_placeholder;
+                placeholder: Tr.search_placeholder;
+                enabled: root.free;
+                edited => { root.search(); }
+            }
+            if root.query != "": VerticalLayout {
+                alignment: center;
+                Btn {
+                    text: Tr.clear;
+                    enabled: root.free;
+                    clicked => { root.query = ""; root.search(); search-field.focus(); }
+                }
+            }
+        }
+        if root.books.length > 0: Label { text: root.count; color: Theme.soft-text; }
+        if root.books.length > 0: ListView {
+            vertical-stretch: 1;
+            for book in root.books: BookCard {
+                book: book;
+                enabled: root.free;
+                edit(id) => { root.edit-book(id); }
+                read-again(id) => { root.read-again(id); }
+            }
+        }
+        if root.books.length == 0: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: Theme.px(12);
+            Label {
+                text: root.library-empty ? Tr.empty_title : Tr.not_read_yet;
+                font-size: Theme.px(30);
+                font-weight: 700;
+                horizontal-alignment: center;
+            }
+            Label {
+                text: root.library-empty ? Tr.empty_hint : Tr.not_read_hint;
+                color: Theme.soft-text;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: center;
+                Btn { text: "+ " + Tr.add_this_book; primary: true; enabled: root.free; clicked => { root.add-book(); } }
+            }
+        }
+    }
+
+    if root.toast != "": Rectangle {
+        y: parent.height - self.height - Theme.px(20);
+        width: min(bar.preferred-width, root.width - 40px);
+        height: Theme.px(56);
+        border-radius: Theme.px(10);
+        background: Theme.text;
+        bar := HorizontalLayout {
+            padding: Theme.px(8);
+            padding-left: Theme.px(20);
+            padding-right: root.toast-undo ? Theme.px(8) : Theme.px(20);
+            spacing: Theme.px(16);
+            Label { text: root.toast; color: Theme.background; vertical-alignment: center; overflow: elide; }
+            if root.toast-undo: Btn { text: Tr.undo; primary: true; enabled: root.free; clicked => { root.undo(); } }
+        }
+    }
+
+    if root.editor-open: Dialog {
+        dismissed => { root.editor-open = false; }
+        init => { title-field.focus(); }
+        Label { text: root.editor-id == 0 ? Tr.add_book : Tr.edit_book; font-size: Theme.px(22); font-weight: 700; }
+        Label { text: Tr.title; }
+        title-field := Field {
+            text <=> root.editor-title;
+            label: Tr.title;
+            edited => { root.editor-changed(); }
+            accepted => { root.editor-save(false); }
+        }
+        Label { text: Tr.author; }
+        Field {
+            text <=> root.editor-author;
+            label: Tr.author;
+            edited => { root.editor-changed(); }
+            accepted => { root.editor-save(false); }
+        }
+        HorizontalLayout {
+            spacing: Theme.px(24);
+            VerticalLayout {
+                spacing: Theme.px(8);
+                Label { text: Tr.year_read; }
+                HorizontalLayout {
+                    spacing: Theme.px(6);
+                    Btn { text: "−"; clicked => { root.editor-step-year(-1); } }
+                    Field {
+                        width: Theme.px(84);
+                        height: Theme.px(40);
+                        text <=> root.editor-year;
+                        label: Tr.year_read;
+                        input-type: number;
+                        edited => { root.editor-changed(); }
+                        accepted => { root.editor-save(false); }
+                    }
+                    Btn { text: "+"; clicked => { root.editor-step-year(1); } }
+                }
+            }
+            VerticalLayout {
+                spacing: Theme.px(8);
+                Label { text: Tr.format; }
+                HorizontalLayout {
+                    spacing: Theme.px(6);
+                    Btn { text: Tr.physical; primary: !root.editor-digital; clicked => { root.editor-digital = false; } }
+                    Btn { text: Tr.digital; primary: root.editor-digital; clicked => { root.editor-digital = true; } }
+                }
+            }
+        }
+        if root.editor-note != "": Label { text: root.editor-note; color: Theme.accent; wrap: word-wrap; }
+        if root.editor-error != "": Rectangle {
+            background: Theme.warning;
+            border-radius: Theme.px(8);
+            VerticalLayout {
+                padding: Theme.px(12);
+                Label { text: root.editor-error; color: Theme.warning-text; wrap: word-wrap; }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.px(8);
+            padding-top: Theme.px(8);
+            if root.editor-id != 0: Btn { text: Tr.delete; danger: true; clicked => { root.ask-delete(); } }
+            Rectangle { horizontal-stretch: 1; }
+            Btn { text: Tr.cancel; clicked => { root.editor-open = false; } }
+            Btn {
+                text: root.editor-duplicate ? Tr.save_anyway : Tr.save;
+                primary: true;
+                clicked => { root.editor-save(root.editor-duplicate); }
+            }
+        }
+    }
+
+    if root.import-open: Dialog {
+        panel-width: Theme.px(960);
+        dismissed => { root.import-open = false; }
+        init => { cancel.focus(); }
+        Label { text: root.import-finished ? Tr.import_done : Tr.import_title; font-size: Theme.px(22); font-weight: 700; }
+        if !root.import-finished: VerticalLayout {
+            spacing: Theme.px(12);
+            Label { text: Tr.import_help; color: Theme.soft-text; }
+            HorizontalLayout {
+                spacing: Theme.px(16);
+                if root.import-sheets.length > 1: ColumnChoice {
+                    label: Tr.import_sheet;
+                    columns: root.import-sheets;
+                    index <=> root.import-sheet;
+                    changed-by-user => { root.import-sheet-changed(); }
+                }
+                VerticalLayout {
+                    alignment: end;
+                    CheckBox { text: Tr.import_header; checked <=> root.import-header; toggled => { root.import-header-changed(); } }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.px(12);
+                ColumnChoice { label: Tr.title; columns: root.import-columns; index <=> root.map-title; changed-by-user => { root.import-mapping-changed(); } }
+                ColumnChoice { label: Tr.author; columns: root.import-columns; index <=> root.map-author; changed-by-user => { root.import-mapping-changed(); } }
+                ColumnChoice { label: Tr.year_read; columns: root.import-columns; index <=> root.map-year; changed-by-user => { root.import-mapping-changed(); } }
+                ColumnChoice { label: Tr.format; columns: root.import-columns; index <=> root.map-format; changed-by-user => { root.import-mapping-changed(); } }
+            }
+        }
+        Label { text: root.import-summary; font-weight: 600; wrap: word-wrap; }
+        if root.import-finished: Label {
+            text: root.import-rows.length > 0 ? Tr.import_report_help : Tr.import_report_clean;
+            color: Theme.soft-text;
+        }
+        if root.import-rows.length > 0: ImportTable { rows: root.import-rows; min-height: Theme.px(220); }
+        HorizontalLayout {
+            spacing: Theme.px(8);
+            alignment: end;
+            cancel := Btn {
+                text: root.import-finished ? Tr.close : Tr.cancel;
+                clicked => { root.import-open = false; }
+            }
+            if !root.import-finished: Btn {
+                text: root.import-button;
+                primary: true;
+                enabled: root.import-possible;
+                clicked => { root.import-run(); }
+            }
+        }
+    }
+
+    if root.delete-open: Dialog {
+        dismissed => { root.delete-open = false; }
+        init => { keep.focus(); }
+        Label { text: Tr.confirm_delete; font-size: Theme.px(22); font-weight: 700; }
+        Label { text: root.delete-text; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: Theme.px(8);
+            alignment: end;
+            keep := Btn { text: Tr.cancel; clicked => { root.delete-open = false; } }
+            Btn { text: Tr.delete; danger: true; clicked => { root.confirm-delete(); } }
+        }
+    }
+
+    if root.message != "": Dialog {
+        dismissed => { root.message = ""; }
+        init => { ok.focus(); }
+        Label { text: root.message; wrap: word-wrap; }
+        HorizontalLayout {
+            alignment: end;
+            ok := Btn { text: Tr.ok; primary: true; clicked => { root.message = ""; } }
+        }
+    }
+}

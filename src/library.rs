@@ -1,0 +1,276 @@
+//! The list of books: kept in SQLite, with a copy in memory for searching.
+
+use crate::text::{key, search_key, tidy};
+use rusqlite::{Connection, params};
+use std::{collections::HashMap, path::Path};
+
+pub const MIN_YEAR: i32 = 1900;
+const SCHEMA_VERSION: i32 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Physical,
+    Digital,
+}
+
+impl Format {
+    fn code(self) -> &'static str {
+        match self {
+            Format::Physical => "physical",
+            Format::Digital => "digital",
+        }
+    }
+}
+
+/// One reading of one book. A re-read is another `Book` with another year.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Book {
+    pub id: i64,
+    pub title: String,
+    pub author: String,
+    pub year: i32,
+    pub format: Format,
+    pub cover: Option<String>,
+}
+
+impl Book {
+    pub fn new(title: &str, author: &str, year: i32, format: Format) -> Self {
+        Book { id: 0, title: tidy(title), author: tidy(author), year, format, cover: None }
+    }
+
+    fn same_book(&self) -> (String, String) {
+        (key(&self.title), key(&self.author))
+    }
+}
+
+struct Entry {
+    book: Book,
+    key: (String, String),
+    search: String,
+}
+
+impl Entry {
+    fn new(book: Book) -> Self {
+        let key = book.same_book();
+        let search = format!("{} {}", search_key(&book.title), search_key(&book.author));
+        Entry { book, key, search }
+    }
+}
+
+/// All the readings of one book, oldest first.
+#[derive(Debug, Clone)]
+pub struct Group {
+    pub readings: Vec<Book>,
+}
+
+impl Group {
+    pub fn latest(&self) -> &Book {
+        self.readings.last().expect("a group is never empty")
+    }
+
+    pub fn years(&self) -> Vec<i32> {
+        let mut years: Vec<i32> = self.readings.iter().map(|b| b.year).collect();
+        years.dedup();
+        years
+    }
+}
+
+#[derive(Debug)]
+pub enum OpenError {
+    Newer,
+    Sql(rusqlite::Error),
+}
+
+impl From<rusqlite::Error> for OpenError {
+    fn from(e: rusqlite::Error) -> Self {
+        OpenError::Sql(e)
+    }
+}
+
+pub struct Library {
+    conn: Connection,
+    entries: Vec<Entry>,
+}
+
+impl Library {
+    pub fn open(path: &Path) -> Result<Self, OpenError> {
+        Self::load(Connection::open(path)?)
+    }
+
+    pub fn in_memory() -> Result<Self, OpenError> {
+        Self::load(Connection::open_in_memory()?)
+    }
+
+    fn load(mut conn: Connection) -> Result<Self, OpenError> {
+        // One plain file with full syncing: the safest choice for a folder
+        // that may be copied by hand or live on a USB stick.
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        let check: String = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+        if check != "ok" {
+            return Err(OpenError::Sql(rusqlite::Error::InvalidQuery));
+        }
+        let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version > SCHEMA_VERSION {
+            return Err(OpenError::Newer);
+        }
+        if version < 1 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(
+                "CREATE TABLE books (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    author TEXT NOT NULL,
+                    year INTEGER NOT NULL,
+                    format TEXT NOT NULL CHECK (format IN ('physical', 'digital')),
+                    cover TEXT
+                 );
+                 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 PRAGMA user_version = 1;",
+            )?;
+            tx.commit()?;
+        }
+        let entries = conn
+            .prepare("SELECT id, title, author, year, format, cover FROM books ORDER BY id")?
+            .query_map([], |r| {
+                let format: String = r.get(4)?;
+                Ok(Entry::new(Book {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    author: r.get(2)?,
+                    year: r.get(3)?,
+                    format: if format == "digital" { Format::Digital } else { Format::Physical },
+                    cover: r.get(5)?,
+                }))
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(Library { conn, entries })
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn books(&self) -> impl Iterator<Item = &Book> {
+        self.entries.iter().map(|e| &e.book)
+    }
+
+    pub fn get(&self, id: i64) -> Option<&Book> {
+        self.books().find(|b| b.id == id)
+    }
+
+    /// Same title, author and year, ignoring case, accents and extra spaces.
+    /// The book being edited does not count as its own duplicate.
+    pub fn find_duplicate(&self, book: &Book) -> Option<&Book> {
+        let key = book.same_book();
+        self.entries
+            .iter()
+            .find(|e| e.book.id != book.id && e.book.year == book.year && e.key == key)
+            .map(|e| &e.book)
+    }
+
+    /// Years of the other readings of this book.
+    pub fn other_years(&self, book: &Book) -> Vec<i32> {
+        let key = book.same_book();
+        let mut years: Vec<i32> = self
+            .entries
+            .iter()
+            .filter(|e| e.book.id != book.id && e.key == key)
+            .map(|e| e.book.year)
+            .collect();
+        years.sort_unstable();
+        years.dedup();
+        years
+    }
+
+    pub fn add(&mut self, book: &Book) -> rusqlite::Result<i64> {
+        self.add_many(std::slice::from_ref(book))?;
+        Ok(self.entries.last().map_or(0, |e| e.book.id))
+    }
+
+    /// Adds all the books or, if anything fails, none.
+    /// A book with an id (one being restored) keeps it.
+    pub fn add_many(&mut self, books: &[Book]) -> rusqlite::Result<()> {
+        let mut added = Vec::with_capacity(books.len());
+        let tx = self.conn.transaction()?;
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO books (id, title, author, year, format, cover) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for b in books {
+                let id = (b.id != 0).then_some(b.id);
+                insert.execute(params![id, b.title, b.author, b.year, b.format.code(), b.cover])?;
+                added.push(Entry::new(Book { id: tx.last_insert_rowid(), ..b.clone() }));
+            }
+        }
+        tx.commit()?;
+        self.entries.append(&mut added);
+        Ok(())
+    }
+
+    pub fn update(&mut self, book: &Book) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE books SET title = ?2, author = ?3, year = ?4, format = ?5, cover = ?6 WHERE id = ?1",
+            params![book.id, book.title, book.author, book.year, book.format.code(), book.cover],
+        )?;
+        if let Some(e) = self.entries.iter_mut().find(|e| e.book.id == book.id) {
+            *e = Entry::new(book.clone());
+        }
+        Ok(())
+    }
+
+    /// Removes a book and returns it, so that it can be added back (undo).
+    pub fn delete(&mut self, id: i64) -> rusqlite::Result<Option<Book>> {
+        self.conn.execute("DELETE FROM books WHERE id = ?1", [id])?;
+        let at = self.entries.iter().position(|e| e.book.id == id);
+        Ok(at.map(|i| self.entries.remove(i).book))
+    }
+
+    /// Books whose title or author contain every word typed, most recently
+    /// read first. An empty search gives the whole list.
+    pub fn search(&self, query: &str) -> Vec<Group> {
+        let loose = search_key(query);
+        let words: Vec<&str> = loose.split(' ').filter(|w| !w.is_empty()).collect();
+        let exact = key(query);
+        let matches = |e: &Entry| {
+            if words.is_empty() {
+                // Nothing typed, or only punctuation.
+                exact.is_empty() || e.key.0.contains(&exact) || e.key.1.contains(&exact)
+            } else {
+                words.iter().all(|w| e.search.contains(w))
+            }
+        };
+        let mut index: HashMap<&(String, String), usize> = HashMap::new();
+        let mut groups: Vec<Group> = Vec::new();
+        for e in self.entries.iter().filter(|e| matches(e)) {
+            let at = *index.entry(&e.key).or_insert_with(|| {
+                groups.push(Group { readings: Vec::new() });
+                groups.len() - 1
+            });
+            groups[at].readings.push(e.book.clone());
+        }
+        for g in &mut groups {
+            g.readings.sort_by_key(|b| (b.year, b.id));
+        }
+        groups.sort_by_key(|g| std::cmp::Reverse((g.latest().year, g.latest().id)));
+        groups
+    }
+
+    pub fn setting(&self, name: &str) -> Option<String> {
+        self.conn.query_row("SELECT value FROM settings WHERE key = ?1", [name], |r| r.get(0)).ok()
+    }
+
+    pub fn set_setting(&self, name: &str, value: &str) -> rusqlite::Result<()> {
+        self.conn
+            .execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)", [name, value])
+            .map(|_| ())
+    }
+
+    /// Writes a complete, consistent copy of the database.
+    pub fn copy_to(&self, path: &Path) -> rusqlite::Result<()> {
+        self.conn.execute("VACUUM INTO ?1", [path.to_string_lossy()]).map(|_| ())
+    }
+}

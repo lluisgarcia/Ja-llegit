@@ -1,0 +1,34 @@
+[package]
+name = "ja-llegit"
+version = "0.1.0"
+edition = "2024"
+description = "Ja Llegit: a small, portable database of the books you have already read"
+publish = false
+
+[lib]
+name = "ja_llegit"
+
+[[bin]]
+name = "JaLlegit"
+path = "src/main.rs"
+
+[dependencies]
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "raw-window-handle-06"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+calamine = "0.40"
+rust_xlsxwriter = "0.106"
+rfd = "0.18"
+unicode-normalization = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+toml = "0.9"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

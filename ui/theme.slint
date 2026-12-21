@@ -1,0 +1,19 @@
+// Colours and sizes. Every screen takes them from here.
+export global Theme {
+    in-out property <float> scale: 1.0;
+    in-out property <color> background: #f6f4ef;
+    in-out property <color> card: #ffffff;
+    in-out property <color> line: #d9d4c8;
+    in-out property <color> text: #2b2a27;
+    in-out property <color> soft-text: #67635a;
+    in-out property <color> accent: #2f6f5e;
+    in-out property <color> accent-text: #ffffff;
+    in-out property <color> warning: #fdf0cf;
+    in-out property <color> warning-text: #4a3a10;
+    in-out property <color> danger: #b23b3b;
+
+    // Every size grows with the text size chosen by the user.
+    public pure function px(n: float) -> length {
+        return n * 1px * scale;
+    }
+}

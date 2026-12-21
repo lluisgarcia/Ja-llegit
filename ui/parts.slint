@@ -1,0 +1,145 @@
+import { Theme } from "theme.slint";
+
+export component Label inherits Text {
+    color: Theme.text;
+    font-size: Theme.px(15);
+}
+
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    property <color> base: danger ? Theme.danger : primary ? Theme.accent : Theme.card;
+
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    forward-focus: scope;
+    height: Theme.px(40);
+    horizontal-stretch: 0;
+    border-radius: Theme.px(8);
+    border-width: scope.has-focus ? 2px : 1px;
+    border-color: scope.has-focus ? Theme.text : (primary || danger) ? base : Theme.line;
+    background: touch.pressed ? base.darker(12%) : touch.has-hover ? base.darker(5%) : base;
+    opacity: enabled ? 1 : 0.45;
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: Theme.px(16);
+        padding-right: Theme.px(16);
+        Label {
+            text: root.text;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            color: (root.primary || root.danger) ? Theme.accent-text : Theme.text;
+        }
+    }
+}
+
+export component Field inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <string> label;
+    in property <float> size: 16;
+    in property <bool> enabled: true;
+    in property <InputType> input-type <=> input.input-type;
+    callback edited();
+    callback accepted();
+
+    forward-focus: input;
+    height: Theme.px(size * 2.6);
+    border-radius: Theme.px(8);
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.line;
+    background: Theme.card;
+
+    view := Rectangle {
+        x: Theme.px(12);
+        width: parent.width - Theme.px(24);
+        clip: true;
+        if input.text == "": Label {
+            x: 0;
+            width: 100%;
+            text: root.placeholder;
+            color: Theme.soft-text;
+            font-size: Theme.px(root.size);
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        input := TextInput {
+            property <length> shift: 0px;
+            x: shift;
+            width: max(parent.width - shift, self.preferred-width);
+            height: 100%;
+            enabled: root.enabled;
+            single-line: true;
+            vertical-alignment: center;
+            color: Theme.text;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.accent-text;
+            font-size: Theme.px(root.size);
+            accessible-role: text-input;
+            accessible-label: root.label;
+            accessible-placeholder-text: root.placeholder;
+            edited => { root.edited(); }
+            accepted => { root.accepted(); }
+            // Keeps the cursor in sight when the text is longer than the box.
+            cursor-position-changed(p) => {
+                if (p.x + self.shift < 0px) {
+                    self.shift = -p.x;
+                } else if (p.x + self.shift > view.width - 2px) {
+                    self.shift = view.width - p.x - 2px;
+                }
+            }
+        }
+    }
+}
+
+// A panel over the whole window. Esc closes it.
+export component Dialog inherits Rectangle {
+    in property <length> panel-width: Theme.px(480);
+    callback dismissed();
+
+    background: #00000066;
+    TouchArea { }  // Clicks must not reach the screen behind.
+    FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismissed();
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle {
+            width: min(root.panel-width, root.width - 32px);
+            height: min(content.min-height, root.height - 32px);
+            background: Theme.background;
+            border-radius: Theme.px(12);
+            clip: true;
+            content := VerticalLayout {
+                padding: Theme.px(24);
+                spacing: Theme.px(12);
+                @children
+            }
+        }
+    }
+}

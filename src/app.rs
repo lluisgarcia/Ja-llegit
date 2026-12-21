@@ -1,0 +1,502 @@
+//! Connects the user interface with the library.
+
+use crate::{
+    AppWindow, BookRow, ImportRow, Reading,
+    i18n::{self, Lang},
+    library::{Book, Format, Library, MIN_YEAR},
+    storage::{self, StartError, Storage},
+    text::tidy,
+    xlsx::{self, Line, Mapping, Outcome, Problem, Sheet},
+};
+use chrono::{Datelike, Local};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
+
+const TOAST_TIME: Duration = Duration::from_secs(20);
+
+struct Import {
+    sheets: Vec<Sheet>,
+    sheet: usize,
+    mapping: Mapping,
+    lines: Vec<Line>,
+}
+
+struct State {
+    library: Library,
+    storage: Storage,
+    lang: Lang,
+    /// The last deleted book, while "Undo" is on screen.
+    deleted: Option<Book>,
+    import: Option<Import>,
+}
+
+pub struct App {
+    pub ui: AppWindow,
+    state: RefCell<State>,
+    toast: Timer,
+}
+
+/// Starts the app and returns when its window is closed.
+pub fn run() {
+    let lang = Lang::new("en");
+    let started = match storage::start(&storage::default_dir()) {
+        Ok(started) => started,
+        Err(e) => return fatal(lang, &start_error(lang, &e)),
+    };
+    match App::new(started, lang) {
+        Ok(app) => {
+            if let Err(e) = app.ui.run() {
+                fatal(lang, &e.to_string());
+            }
+        }
+        Err(e) => fatal(lang, &e.to_string()),
+    }
+}
+
+/// For problems that stop the app before it has a window.
+fn fatal(lang: Lang, text: &str) {
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title(lang.get("app_name"))
+        .set_description(text)
+        .show();
+}
+
+fn start_error(lang: Lang, e: &StartError) -> String {
+    match e {
+        StartError::Folder(p) => lang.fill("fatal_folder", &[("path", &p.to_string_lossy())]),
+        StartError::Damaged(p) => lang.fill("fatal_damaged", &[("path", &p.to_string_lossy())]),
+        StartError::AlreadyRunning => lang.get("fatal_running").into(),
+        StartError::Newer => lang.get("fatal_newer").into(),
+    }
+}
+
+fn this_year() -> i32 {
+    Local::now().year()
+}
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items))
+}
+
+impl App {
+    pub fn new(started: storage::Started, lang: Lang) -> Result<Rc<Self>, slint::PlatformError> {
+        let storage::Started { storage, library, recovered } = started;
+        // Without a backup the app is still useful, so this is not fatal.
+        let _ = storage.daily_backup(&library, Local::now().date_naive());
+        let ui = AppWindow::new()?;
+        i18n::apply(&ui, lang);
+        if let Some(backup) = recovered {
+            ui.set_message(lang.fill("recovered", &[("backup", &backup)]).into());
+        }
+        let state = RefCell::new(State { library, storage, lang, deleted: None, import: None });
+        let app = Rc::new(App { ui, state, toast: Timer::default() });
+        app.connect();
+        app.refresh();
+        Ok(app)
+    }
+
+    fn connect(self: &Rc<Self>) {
+        // Each callback holds a weak reference, so that closing the window
+        // frees everything.
+        macro_rules! on {
+            ($setter:ident, |$app:ident $(, $arg:ident)*| $body:expr) => {{
+                let weak = Rc::downgrade(self);
+                self.ui.$setter(move |$($arg),*| {
+                    if let Some($app) = weak.upgrade() {
+                        $body;
+                    }
+                });
+            }};
+        }
+        on!(on_search, |app| app.refresh());
+        on!(on_add_book, |app| app.open_new());
+        on!(on_edit_book, |app, id| app.open_editor(id, false));
+        on!(on_read_again, |app, id| app.open_editor(id, true));
+        on!(on_editor_changed, |app| app.editor_changed());
+        on!(on_editor_step_year, |app, by| app.step_year(by));
+        on!(on_editor_save, |app, force| app.save(force));
+        on!(on_ask_delete, |app| app.ask_delete());
+        on!(on_confirm_delete, |app| app.delete());
+        on!(on_undo, |app| app.undo());
+        on!(on_import_file, |app| app.choose_import());
+        on!(on_export_file, |app| app.choose_export());
+        on!(on_import_sheet_changed, |app| app.import_sheet_changed());
+        on!(on_import_header_changed, |app| app.import_header_changed());
+        on!(on_import_mapping_changed, |app| app.import_mapping_changed());
+        on!(on_import_run, |app| app.run_import());
+    }
+
+    fn lang(&self) -> Lang {
+        self.state.borrow().lang
+    }
+
+    /// Runs the search again and shows the result.
+    fn refresh(&self) {
+        let state = self.state.borrow();
+        let lang = state.lang;
+        let query = self.ui.get_query();
+        let groups = state.library.search(&query);
+        let readings: usize = groups.iter().map(|g| g.readings.len()).sum();
+        let rows = groups
+            .iter()
+            .map(|g| {
+                let last = g.latest();
+                let reading = |b: &Book| Reading {
+                    id: b.id as i32,
+                    label: format!("{} · {}", b.year, format_name(b.format, lang)).into(),
+                };
+                BookRow {
+                    title: last.title.as_str().into(),
+                    author: author_or_unknown(&last.author, lang),
+                    read: lang.read_in(&g.years()).into(),
+                    readings: model(g.readings.iter().map(reading).collect()),
+                }
+            })
+            .collect();
+        let key = if query.trim().is_empty() { "books" } else { "found" };
+        let mut count = lang.count(key, groups.len());
+        if readings > groups.len() {
+            count = lang.fill("with_readings", &[("books", &count), ("n", &readings.to_string())]);
+        }
+        self.ui.set_count(count.into());
+        self.ui.set_library_empty(state.library.is_empty());
+        self.ui.set_books(model(rows));
+    }
+
+    fn show_toast(self: &Rc<Self>, text: String, undo: bool) {
+        self.ui.set_toast(text.into());
+        self.ui.set_toast_undo(undo);
+        let weak = Rc::downgrade(self);
+        self.toast.start(TimerMode::SingleShot, TOAST_TIME, move || {
+            if let Some(app) = weak.upgrade() {
+                app.ui.set_toast(SharedString::new());
+                app.state.borrow_mut().deleted = None;
+            }
+        });
+    }
+
+    // ----- Add, edit, delete -----
+
+    fn open_new(&self) {
+        // "Not read yet" leads here: what was typed is most likely the title.
+        let nothing_found = self.ui.get_books().row_count() == 0;
+        let title = if nothing_found { tidy(&self.ui.get_query()) } else { String::new() };
+        self.fill_editor(&Book::new(&title, "", this_year(), Format::Physical));
+    }
+
+    fn open_editor(&self, id: i32, again: bool) {
+        let book = self.state.borrow().library.get(id.into()).cloned();
+        if let Some(mut book) = book {
+            if again {
+                book.id = 0;
+                book.year = this_year();
+            }
+            self.fill_editor(&book);
+        }
+    }
+
+    fn fill_editor(&self, book: &Book) {
+        let ui = &self.ui;
+        ui.set_editor_id(book.id as i32);
+        ui.set_editor_title(book.title.as_str().into());
+        ui.set_editor_author(book.author.as_str().into());
+        ui.set_editor_year(book.year.to_string().into());
+        ui.set_editor_digital(book.format == Format::Digital);
+        self.editor_changed();
+        ui.set_editor_open(true);
+    }
+
+    fn editor_book(&self) -> Book {
+        let ui = &self.ui;
+        let format = if ui.get_editor_digital() { Format::Digital } else { Format::Physical };
+        let year = ui.get_editor_year().trim().parse().unwrap_or(0);
+        let id = ui.get_editor_id().into();
+        let cover = self.state.borrow().library.get(id).and_then(|b| b.cover.clone());
+        Book { id, cover, ..Book::new(&ui.get_editor_title(), &ui.get_editor_author(), year, format) }
+    }
+
+    /// While typing: clears old warnings and tells about earlier readings.
+    fn editor_changed(&self) {
+        let book = self.editor_book();
+        let state = self.state.borrow();
+        let years = if book.id == 0 { state.library.other_years(&book) } else { vec![] };
+        let note = if years.is_empty() || years.contains(&book.year) {
+            String::new()
+        } else {
+            state.lang.fill("note_reread", &[("read", &state.lang.read_in(&years))])
+        };
+        self.ui.set_editor_note(note.into());
+        self.ui.set_editor_error(SharedString::new());
+        self.ui.set_editor_duplicate(false);
+    }
+
+    fn step_year(&self, by: i32) {
+        let now = this_year();
+        let typed = self.ui.get_editor_year().trim().parse::<i32>();
+        let year = typed.map_or(now, |y| y.saturating_add(by));
+        self.ui.set_editor_year(year.clamp(MIN_YEAR, now).to_string().into());
+        self.editor_changed();
+    }
+
+    fn save(self: &Rc<Self>, even_if_duplicate: bool) {
+        let book = self.editor_book();
+        let lang = self.lang();
+        let ui = &self.ui;
+        if book.title.is_empty() {
+            return ui.set_editor_error(lang.get("error_title").into());
+        }
+        if !(MIN_YEAR..=this_year()).contains(&book.year) {
+            let limits = [("min", &*MIN_YEAR.to_string()), ("max", &*this_year().to_string())];
+            return ui.set_editor_error(lang.fill("error_year", &limits).into());
+        }
+        if !even_if_duplicate && self.state.borrow().library.find_duplicate(&book).is_some() {
+            ui.set_editor_duplicate(true);
+            let year = book.year.to_string();
+            return ui.set_editor_error(lang.fill("warn_duplicate", &[("year", &year)]).into());
+        }
+        let result = {
+            let library = &mut self.state.borrow_mut().library;
+            if book.id == 0 { library.add(&book).map(|_| ()) } else { library.update(&book) }
+        };
+        if result.is_err() {
+            // The editor stays open, so nothing typed is lost.
+            return ui.set_editor_error(lang.get("save_error").into());
+        }
+        ui.set_editor_open(false);
+        self.state.borrow_mut().deleted = None;
+        self.show_toast(lang.fill("saved", &[("title", &book.title)]), false);
+        self.refresh();
+    }
+
+    fn ask_delete(&self) {
+        let state = self.state.borrow();
+        if let Some(b) = state.library.get(self.ui.get_editor_id().into()) {
+            let values = [("title", &*b.title), ("year", &*b.year.to_string())];
+            self.ui.set_delete_text(state.lang.fill("confirm_delete_text", &values).into());
+            self.ui.set_delete_open(true);
+        }
+    }
+
+    fn delete(self: &Rc<Self>) {
+        let lang = self.lang();
+        let result = self.state.borrow_mut().library.delete(self.ui.get_editor_id().into());
+        self.ui.set_delete_open(false);
+        self.ui.set_editor_open(false);
+        match result {
+            Ok(Some(book)) => {
+                self.show_toast(lang.fill("deleted", &[("title", &book.title)]), true);
+                self.state.borrow_mut().deleted = Some(book);
+            }
+            Ok(None) => {}
+            Err(_) => self.ui.set_message(lang.get("save_error").into()),
+        }
+        self.refresh();
+    }
+
+    fn undo(self: &Rc<Self>) {
+        let lang = self.lang();
+        let Some(book) = self.state.borrow_mut().deleted.take() else { return };
+        let result = self.state.borrow_mut().library.add(&book);
+        match result {
+            Ok(_) => self.show_toast(lang.fill("restored", &[("title", &book.title)]), false),
+            Err(_) => {
+                self.ui.set_message(lang.get("save_error").into());
+                self.state.borrow_mut().deleted = Some(book);
+            }
+        }
+        self.refresh();
+    }
+
+    // ----- Excel -----
+
+    fn file_dialog(&self) -> rfd::AsyncFileDialog {
+        rfd::AsyncFileDialog::new()
+            .add_filter(self.lang().get("excel_files"), &["xlsx"])
+            .set_parent(&self.ui.window().window_handle())
+    }
+
+    fn choose_import(self: &Rc<Self>) {
+        let app = self.clone();
+        let dialog = self.file_dialog().pick_file();
+        let _ = slint::spawn_local(async move {
+            if let Some(file) = dialog.await {
+                app.open_import(file.path());
+            }
+        });
+    }
+
+    pub fn open_import(&self, path: &Path) {
+        let lang = self.lang();
+        let sheets = match xlsx::read(path) {
+            Ok(sheets) if sheets.is_empty() => {
+                return self.ui.set_message(lang.get("import_empty").into());
+            }
+            Ok(sheets) => sheets,
+            Err(_) => return self.ui.set_message(lang.get("import_error").into()),
+        };
+        // Start with the longest sheet: most likely the list of books.
+        let sheet = (0..sheets.len()).rev().max_by_key(|i| sheets[*i].rows.len()).unwrap_or(0);
+        self.ui.set_import_sheets(model(sheets.iter().map(|s| s.name.as_str().into()).collect()));
+        self.ui.set_import_sheet(sheet as i32);
+        let mapping = sheets[sheet].guess();
+        self.state.borrow_mut().import = Some(Import { sheets, sheet, mapping, lines: vec![] });
+        self.ui.set_import_finished(false);
+        self.show_import();
+        self.ui.set_import_open(true);
+    }
+
+    fn import_sheet_changed(&self) {
+        if let Some(i) = &mut self.state.borrow_mut().import {
+            i.sheet = (self.ui.get_import_sheet().max(0) as usize).min(i.sheets.len() - 1);
+            i.mapping = i.sheets[i.sheet].guess();
+        }
+        self.show_import();
+    }
+
+    fn import_header_changed(&self) {
+        if let Some(i) = &mut self.state.borrow_mut().import {
+            let guess = i.sheets[i.sheet].guess().header.unwrap_or(0);
+            i.mapping.header = self.ui.get_import_header().then_some(guess);
+        }
+        self.show_import();
+    }
+
+    fn import_mapping_changed(&self) {
+        // Position 0 of each list is "(none)".
+        let column = |i: i32| usize::try_from(i - 1).ok();
+        if let Some(i) = &mut self.state.borrow_mut().import {
+            i.mapping.title = column(self.ui.get_map_title());
+            i.mapping.author = column(self.ui.get_map_author());
+            i.mapping.year = column(self.ui.get_map_year());
+            i.mapping.format = column(self.ui.get_map_format());
+        }
+        self.show_import();
+    }
+
+    /// Works out the preview again from the chosen sheet and columns.
+    fn show_import(&self) {
+        let state = &mut *self.state.borrow_mut();
+        let (lang, ui) = (state.lang, &self.ui);
+        let Some(import) = &mut state.import else { return };
+        let sheet = &import.sheets[import.sheet];
+        let m = &import.mapping;
+        import.lines = sheet.analyse(m, &state.library, this_year());
+
+        let mut columns: Vec<SharedString> = vec![lang.get("none").into()];
+        columns.extend((0..sheet.width()).map(|c| sheet.column_name(c, m.header, lang).into()));
+        ui.set_import_columns(model(columns));
+        let position = |c: Option<usize>| c.map_or(0, |c| c as i32 + 1);
+        ui.set_map_title(position(m.title));
+        ui.set_map_author(position(m.author));
+        ui.set_map_year(position(m.year));
+        ui.set_map_format(position(m.format));
+        ui.set_import_header(m.header.is_some());
+
+        let new = import.lines.iter().filter(|l| matches!(l.outcome, Outcome::New { .. })).count();
+        ui.set_import_summary(summary("import_summary", &import.lines, lang));
+        ui.set_import_button(lang.fill("import_now", &[("n", &new.to_string())]).into());
+        ui.set_import_possible(new > 0);
+        ui.set_import_rows(model(import.lines.iter().map(|l| import_row(l, lang)).collect()));
+    }
+
+    fn run_import(&self) {
+        if self.save_import() {
+            self.refresh();
+        }
+    }
+
+    /// Adds the new books and shows the report. False if nothing was saved.
+    fn save_import(&self) -> bool {
+        let state = &mut *self.state.borrow_mut();
+        let (lang, ui) = (state.lang, &self.ui);
+        let Some(import) = &state.import else { return false };
+        let books: Vec<Book> = import
+            .lines
+            .iter()
+            .filter_map(|l| match &l.outcome {
+                Outcome::New { book, .. } => Some(book.clone()),
+                _ => None,
+            })
+            .collect();
+        let safe = state.storage.backup_before_import(&state.library).is_ok();
+        if !safe || state.library.add_many(&books).is_err() {
+            ui.set_message(lang.get("save_error").into());
+            return false;
+        }
+        let to_check: Vec<ImportRow> = import
+            .lines
+            .iter()
+            .filter(|l| !matches!(l.outcome, Outcome::New { format_guessed: false, .. }))
+            .map(|l| import_row(l, lang))
+            .collect();
+        ui.set_import_summary(summary("import_report", &import.lines, lang));
+        ui.set_import_rows(model(to_check));
+        ui.set_import_finished(true);
+        ui.set_query(SharedString::new());
+        state.import = None;
+        true
+    }
+
+    fn choose_export(self: &Rc<Self>) {
+        let app = self.clone();
+        let name = format!("{} {}.xlsx", self.lang().get("export_file"), Local::now().format("%Y-%m-%d"));
+        let dialog = self.file_dialog().set_file_name(name).save_file();
+        let _ = slint::spawn_local(async move {
+            if let Some(file) = dialog.await {
+                app.export_to(file.path());
+            }
+        });
+    }
+
+    pub fn export_to(self: &Rc<Self>, path: &Path) {
+        let lang = self.lang();
+        let result = xlsx::write(path, &self.state.borrow().library, lang);
+        match result {
+            Ok(()) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                self.state.borrow_mut().deleted = None;
+                self.show_toast(lang.fill("export_done", &[("file", &name)]), false);
+            }
+            Err(_) => self.ui.set_message(lang.get("export_error").into()),
+        }
+    }
+}
+
+fn author_or_unknown(author: &str, lang: Lang) -> SharedString {
+    if author.is_empty() { lang.get("unknown_author").into() } else { author.into() }
+}
+
+fn format_name(format: Format, lang: Lang) -> &'static str {
+    lang.get(if format == Format::Digital { "digital" } else { "physical" })
+}
+
+fn summary(text: &str, lines: &[Line], lang: Lang) -> SharedString {
+    let count = |f: fn(&Outcome) -> bool| lines.iter().filter(|l| f(&l.outcome)).count().to_string();
+    let values = [
+        ("new", &*count(|o| matches!(o, Outcome::New { .. }))),
+        ("skipped", &*count(|o| matches!(o, Outcome::Duplicate))),
+        ("bad", &*count(|o| matches!(o, Outcome::Bad(_)))),
+    ];
+    lang.fill(text, &values).into()
+}
+
+fn import_row(line: &Line, lang: Lang) -> ImportRow {
+    let status = match line.outcome {
+        Outcome::New { format_guessed: false, .. } => "import_new",
+        Outcome::New { format_guessed: true, .. } => "format_guessed",
+        Outcome::Duplicate => "import_duplicate",
+        Outcome::Bad(Problem::NoTitle) => "bad_title",
+        Outcome::Bad(Problem::NoYear) => "bad_year_missing",
+        Outcome::Bad(Problem::BadYear) => "bad_year",
+        Outcome::Bad(Problem::ManyYears) => "bad_year_many",
+    };
+    ImportRow {
+        row: lang.fill("import_row", &[("n", &line.row.to_string())]).into(),
+        title: line.title.as_str().into(),
+        author: line.author.as_str().into(),
+        year: line.year.as_str().into(),
+        status: lang.get(status).into(),
+        ok: matches!(line.outcome, Outcome::New { .. }),
+    }
+}

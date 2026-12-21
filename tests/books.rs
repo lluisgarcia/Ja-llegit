@@ -2,7 +2,7 @@
 
 use chrono::NaiveDate;
 use ja_llegit::{
-    i18n::Lang,
+    i18n::{LANGUAGES, Lang},
     library::{Book, Format, Library},
     storage::{self, StartError},
     text::{key, search_key},
@@ -152,6 +152,47 @@ fn years_and_authors_are_counted() {
     let books = l.by_author("angela puigverd");
     assert_eq!(books.len(), 2);
     assert_eq!(books[0].years(), [2019, 2024]);
+}
+
+#[test]
+fn every_language_fills_in_the_same_words() {
+    let words = |text: &str| {
+        let mut w: Vec<String> =
+            text.split('{').skip(1).map(|p| p.split('}').next().unwrap().to_string()).collect();
+        w.sort();
+        w
+    };
+    let english = LANGUAGES.iter().find(|l| l.0 == "en").unwrap().1;
+    for (code, texts) in LANGUAGES {
+        for (a, b) in english.iter().zip(*texts) {
+            assert_eq!(a.0, b.0);
+            assert_eq!(words(a.1), words(b.1), "{code}: {}", a.0);
+            assert!(!b.1.trim().is_empty(), "{code}: {}", a.0);
+        }
+    }
+    assert_eq!(Lang::new("ca").read_in(&[2019, 2024]), "Llegit el 2019 i el 2024");
+    assert_eq!(Lang::new("es").read_in(&[2015, 2019, 2024]), "Leído en 2015, 2019 y 2024");
+    assert_eq!(Lang::new("xx").code, "en");
+}
+
+#[test]
+fn a_list_exported_in_any_language_can_be_imported() {
+    let path = folder("languages").join("out.xlsx");
+    let mut l = library(&[("El camí de sal", "Àngela Puigverd", 2019)]);
+    l.add(&Book::new("Nit de fars", "Pol Riudor", 2022, Format::Digital)).unwrap();
+    for (code, _) in LANGUAGES {
+        xlsx::write(&path, &l, Lang::new(code)).unwrap();
+        let sheet = &xlsx::read(&path).unwrap()[0];
+        let formats: Vec<_> = sheet
+            .analyse(&sheet.guess(), &library(&[]), 2026)
+            .into_iter()
+            .map(|line| match line.outcome {
+                Outcome::New { book, format_guessed: false } => book.format,
+                other => panic!("{code}: {other:?}"),
+            })
+            .collect();
+        assert_eq!(formats, [PAPER, Format::Digital], "{code}");
+    }
 }
 
 #[test]

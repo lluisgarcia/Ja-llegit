@@ -1,0 +1,152 @@
+import { AboutSlint } from "std-widgets.slint";
+import { Tr } from "tr.slint";
+import { Theme } from "theme.slint";
+import { Label, Btn, Dialog } from "parts.slint";
+
+export struct Language { code: string, name: string }
+
+component Heading inherits Label {
+    font-weight: 700;
+}
+
+// A small picture of a theme with its name.
+component ThemeButton inherits VerticalLayout {
+    in property <int> index;
+    in property <string> name;
+    callback clicked();
+    property <bool> current: Theme.index == index;
+
+    spacing: Theme.px(4);
+    horizontal-stretch: 1;
+    accessible-role: button;
+    accessible-label: name;
+    accessible-checkable: true;
+    accessible-checked: current;
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        height: Theme.px(56);
+        border-radius: Theme.px(8);
+        clip: true;
+        background: @linear-gradient(90deg, Theme.band(root.index, 0), Theme.band(root.index, 1));
+        Image {
+            source: Theme.art(root.index);
+            width: 100%;
+            height: 100%;
+            image-fit: cover;
+        }
+        Rectangle {
+            border-radius: parent.border-radius;
+            border-width: scope.has-focus || root.current ? 3px : 1px;
+            border-color: scope.has-focus ? Theme.text : root.current ? Theme.accent : Theme.line;
+        }
+        scope := FocusScope {
+            key-pressed(event) => {
+                if (event.text == " " || event.text == Key.Return) {
+                    root.clicked();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+        TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    }
+    Label {
+        text: root.name;
+        font-size: Theme.px(13);
+        font-weight: root.current ? 700 : 400;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
+export component SettingsDialog inherits Dialog {
+    in property <[Language]> languages;
+    in property <string> language;
+    in property <bool> can-export;
+    callback choose(string, string);
+    callback import();
+    callback export();
+    callback about();
+
+    panel-width: Theme.px(620);
+    init => { close.focus(); }
+
+    Label { text: Tr.settings; font-size: Theme.px(22); font-weight: 700; }
+
+    Heading { text: Tr.language; }
+    HorizontalLayout {
+        spacing: Theme.px(8);
+        alignment: start;
+        for l in root.languages: Btn {
+            text: l.name;
+            primary: l.code == root.language;
+            clicked => { root.choose("language", l.code); }
+        }
+    }
+
+    Heading { text: Tr.theme; }
+    HorizontalLayout {
+        spacing: Theme.px(8);
+        for name[i] in [Tr.theme_classic, Tr.theme_garden, Tr.theme_starlight, Tr.theme_oak, Tr.theme_sea]: ThemeButton {
+            width: (root.panel-width - Theme.px(48 + 4 * 8)) / 5;
+            index: i;
+            name: name;
+            clicked => { root.choose("theme", i); }
+        }
+    }
+
+    Heading { text: Tr.appearance; }
+    HorizontalLayout {
+        spacing: Theme.px(8);
+        alignment: start;
+        for name[i] in [Tr.mode_system, Tr.mode_light, Tr.mode_dark]: Btn {
+            text: name;
+            primary: Theme.mode == i;
+            clicked => { root.choose("mode", i); }
+        }
+    }
+
+    Heading { text: Tr.text_size; }
+    HorizontalLayout {
+        spacing: Theme.px(8);
+        alignment: start;
+        for name[i] in [Tr.size_1, Tr.size_2, Tr.size_3, Tr.size_4]: Btn {
+            text: name;
+            primary: abs(Theme.scale - (1 + i * 0.15)) < 0.01;
+            clicked => { root.choose("scale", 1 + i * 0.15); }
+        }
+    }
+
+    Heading { text: Tr.excel; }
+    HorizontalLayout {
+        spacing: Theme.px(8);
+        alignment: start;
+        Btn { text: Tr.import; clicked => { root.import(); } }
+        Btn { text: Tr.export; enabled: root.can-export; clicked => { root.export(); } }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.px(8);
+        padding-top: Theme.px(8);
+        Btn { text: Tr.about; clicked => { root.about(); } }
+        Rectangle { horizontal-stretch: 1; }
+        close := Btn { text: Tr.close; primary: true; clicked => { root.dismissed(); } }
+    }
+}
+
+export component AboutDialog inherits Dialog {
+    in property <string> version;
+
+    init => { close.focus(); }
+    Image { source: @image-url("../assets/icon.svg"); height: Theme.px(88); image-fit: contain; }
+    Label { text: Tr.app_name; font-size: Theme.px(26); font-weight: 700; horizontal-alignment: center; }
+    Label { text: root.version; color: Theme.soft-text; horizontal-alignment: center; }
+    Label { text: Tr.about_text; wrap: word-wrap; horizontal-alignment: center; }
+    // Required by the Slint Royalty-free licence. Do not remove.
+    AboutSlint { }
+    HorizontalLayout {
+        alignment: end;
+        close := Btn { text: Tr.close; primary: true; clicked => { root.dismissed(); } }
+    }
+}

@@ -60,4 +60,13 @@ fn main() {
         .with_include_paths(vec![out])
         .with_style("fluent".into());
     slint_build::compile_with_config("ui/app.slint", config).unwrap();
+
+    // The icon and the details that Windows shows for the .exe.
+    println!("cargo:rerun-if-changed=assets/icon.ico");
+    winresource::WindowsResource::new()
+        .set_icon("assets/icon.ico")
+        .set("ProductName", "Ja Llegit")
+        .set("FileDescription", "Ja Llegit")
+        .compile()
+        .unwrap();
 }

@@ -1,16 +1,60 @@
-// Colours and sizes. Every screen takes them from here.
+import { Palette } from "std-widgets.slint";
+
+struct Colours {
+    background: color, card: color, line: color, text: color, soft-text: color,
+    accent: color, accent-text: color, band-left: color, band-right: color,
+}
+
+// Colours, artwork and sizes. Every screen takes them from here.
 export global Theme {
-    in-out property <float> scale: 1.0;
-    in-out property <color> background: #f6f4ef;
-    in-out property <color> card: #ffffff;
-    in-out property <color> line: #d9d4c8;
-    in-out property <color> text: #2b2a27;
-    in-out property <color> soft-text: #67635a;
-    in-out property <color> accent: #2f6f5e;
-    in-out property <color> accent-text: #ffffff;
-    in-out property <color> warning: #fdf0cf;
-    in-out property <color> warning-text: #4a3a10;
-    in-out property <color> danger: #b23b3b;
+    // Chosen by the user. Mode: 0 = like Windows, 1 = light, 2 = dark.
+    // Theme: 0 = Classic, 1 = Garden, 2 = Starlight, 3 = Oak Library, 4 = Deep Sea.
+    in property <int> mode;
+    in property <int> index;
+    in property <float> scale: 1.0;
+
+    // The standard widgets know what Windows uses; the brightness of their
+    // background tells it.
+    out property <bool> dark: mode == 0 ? Palette.background.to-hsv().value < 0.5 : mode == 2;
+
+    // Light and dark colours of each theme, in order.
+    property <[Colours]> palettes: [
+        { background: #f6f4ef, card: #ffffff, line: #d9d4c8, text: #2b2a27, soft-text: #67635a, accent: #2f6f5e, accent-text: #ffffff, band-left: #e3ebe4, band-right: #f0efe6 },
+        { background: #1f2224, card: #2a2e31, line: #454b50, text: #eeeae2, soft-text: #b0b2ad, accent: #6fc3a8, accent-text: #10261f, band-left: #29423b, band-right: #262b2d },
+        { background: #fff5f6, card: #ffffff, line: #efcfd8, text: #3c2530, soft-text: #7a5566, accent: #b83a6b, accent-text: #ffffff, band-left: #fbd3de, band-right: #fde6e4 },
+        { background: #2a1c24, card: #382630, line: #5e404e, text: #fbeaf0, soft-text: #cfadbc, accent: #f291b5, accent-text: #3a1024, band-left: #5e2c44, band-right: #402536 },
+        { background: #f6f3fd, card: #ffffff, line: #d9d0f0, text: #2a2440, soft-text: #625983, accent: #6a4fb3, accent-text: #ffffff, band-left: #c4b5ee, band-right: #ddd2f8 },
+        { background: #171430, card: #221e42, line: #423b78, text: #eeeafc, soft-text: #b5add9, accent: #b9a4f5, accent-text: #1d1440, band-left: #33297a, band-right: #1f1a4a },
+        { background: #f5efe3, card: #fffaf0, line: #d8c7a6, text: #33271a, soft-text: #6b5942, accent: #3f6b35, accent-text: #ffffff, band-left: #cfa676, band-right: #deba8d },
+        { background: #231b14, card: #30261c, line: #5a4832, text: #f3e9d8, soft-text: #c3b093, accent: #9cc787, accent-text: #16260f, band-left: #6b4a2c, band-right: #54381f },
+        { background: #eef4f8, card: #ffffff, line: #c3d4e0, text: #14283a, soft-text: #4b6374, accent: #1d5580, accent-text: #ffffff, band-left: #a3c4d8, band-right: #cadde8 },
+        { background: #0d1b2a, card: #152a3e, line: #2f4a63, text: #e6eff6, soft-text: #a1b7c8, accent: #7fb8dc, accent-text: #06202f, band-left: #1b4467, band-right: #122c45 },
+    ];
+    property <Colours> now: palettes[index * 2 + (dark ? 1 : 0)];
+
+    out property <color> background: now.background;
+    out property <color> card: now.card;
+    out property <color> line: now.line;
+    out property <color> text: now.text;
+    out property <color> soft-text: now.soft-text;
+    out property <color> accent: now.accent;
+    out property <color> accent-text: now.accent-text;
+    out property <color> warning: dark ? #4d4020 : #fdf0cf;
+    out property <color> warning-text: dark ? #fbe9bd : #4a3a10;
+    out property <color> danger: dark ? #ec9a94 : #b23b3b;
+    out property <color> danger-text: dark ? #3a0f0c : #ffffff;
+
+    public pure function band(theme: int, side: int) -> color {
+        return side == 0 ? palettes[theme * 2 + (dark ? 1 : 0)].band-left : palettes[theme * 2 + (dark ? 1 : 0)].band-right;
+    }
+    public pure function art(theme: int) -> image {
+        return theme == 1 ? @image-url("art/garden.svg") : theme == 2 ? @image-url("art/starlight.svg") : theme == 3 ? @image-url("art/oak.svg") : theme == 4 ? @image-url("art/sea.svg") : @image-url("");
+    }
+
+    // Makes the standard widgets follow the mode too.
+    public function follow-mode() {
+        Palette.color-scheme = mode == 0 ? ColorScheme.unknown : mode == 1 ? ColorScheme.light : ColorScheme.dark;
+    }
 
     // Every size grows with the text size chosen by the user.
     public pure function px(n: float) -> length {

@@ -1,8 +1,8 @@
 //! Connects the user interface with the library.
 
 use crate::{
-    AppWindow, BookRow, GroupItem, ImportRow, Reading, Tile,
-    i18n::{self, Lang},
+    AppWindow, BookRow, GroupItem, ImportRow, Language, Reading, Theme, Tile,
+    i18n::{self, LANGUAGES, Lang},
     library::{Book, Format, Group, Library, MIN_YEAR},
     library,
     storage::{self, StartError, Storage},
@@ -45,7 +45,7 @@ pub struct App {
 
 /// Starts the app and returns when its window is closed.
 pub fn run() {
-    let lang = Lang::new("en");
+    let lang = Lang::of_system();
     close_on_panic(lang);
     let started = match storage::start(&storage::default_dir()) {
         Ok(started) => started,
@@ -103,6 +103,7 @@ impl App {
         let storage::Started { storage, library, recovered } = started;
         // Without a backup the app is still useful, so this is not fatal.
         let _ = storage.daily_backup(&library, Local::now().date_naive());
+        let lang = library.setting("language").map_or(lang, |code| Lang::new(&code));
         let ui = AppWindow::new()?;
         i18n::apply(&ui, lang);
         if let Some(backup) = recovered {
@@ -111,6 +112,7 @@ impl App {
         let state = RefCell::new(State { library, storage, lang, deleted: None, import: None, year: None, author: None });
         let app = Rc::new(App { ui, state, toast: Timer::default() });
         app.connect();
+        app.show_settings();
         app.refresh();
         Ok(app)
     }
@@ -130,6 +132,7 @@ impl App {
         }
         on!(on_search, |app| app.refresh());
         on!(on_tab_changed, |app| app.refresh());
+        on!(on_setting_chosen, |app, name, value| app.choose_setting(&name, &value));
         on!(on_group_selected, |app, index| app.select_group(index));
         on!(on_tile_opened, |app, index| app.open_tile(index));
         on!(on_add_book, |app| app.open_new());
@@ -151,6 +154,44 @@ impl App {
 
     fn lang(&self) -> Lang {
         self.state.borrow().lang
+    }
+
+    // ----- Settings -----
+
+    /// Applies the saved settings; anything missing or odd becomes the default.
+    fn show_settings(&self) {
+        let state = self.state.borrow();
+        let ui = &self.ui;
+        let number = |name: &str| state.library.setting(name).and_then(|v| v.parse::<f32>().ok());
+        let theme = ui.global::<Theme>();
+        theme.set_index(number("theme").map_or(0, |n| n as i32).clamp(0, 4));
+        theme.set_mode(number("mode").map_or(0, |n| n as i32).clamp(0, 2));
+        theme.set_scale(number("scale").unwrap_or(1.0).clamp(1.0, 1.5));
+        ui.invoke_follow_mode();
+        let languages = LANGUAGES.iter().map(|(code, _)| Language {
+            code: (*code).into(),
+            name: Lang::new(code).get("language_name").into(),
+        });
+        ui.set_languages(model(languages.collect()));
+        ui.set_language(state.lang.code.into());
+        ui.set_version(state.lang.fill("version", &[("n", env!("CARGO_PKG_VERSION"))]).into());
+    }
+
+    fn choose_setting(&self, name: &str, value: &str) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.library.set_setting(name, value).is_err() {
+                return self.ui.set_message(state.lang.get("save_error").into());
+            }
+            if name == "language" {
+                state.lang = Lang::new(value);
+                state.deleted = None;
+                i18n::apply(&self.ui, state.lang);
+                self.ui.set_toast(SharedString::new());
+            }
+        }
+        self.show_settings();
+        self.refresh();
     }
 
     /// Shows the current tab again, after any change.

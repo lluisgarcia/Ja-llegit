@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
 export component Label inherits Text {
@@ -50,7 +51,7 @@ export component Btn inherits Rectangle {
             text: root.text;
             vertical-alignment: center;
             horizontal-alignment: center;
-            color: (root.primary || root.danger) ? Theme.accent-text : Theme.text;
+            color: root.danger ? Theme.danger-text : root.primary ? Theme.accent-text : Theme.text;
         }
     }
 }
@@ -135,10 +136,15 @@ export component Dialog inherits Rectangle {
             background: Theme.background;
             border-radius: Theme.px(12);
             clip: true;
-            content := VerticalLayout {
-                padding: Theme.px(24);
-                spacing: Theme.px(12);
-                @children
+            // Scrolls when the window is too low for all of it.
+            ScrollView {
+                content-width: self.width;
+                content-height: max(content.min-height, self.height);
+                content := VerticalLayout {
+                    padding: Theme.px(24);
+                    spacing: Theme.px(12);
+                    @children
+                }
             }
         }
     }

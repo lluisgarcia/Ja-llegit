@@ -6,11 +6,11 @@ Where the work stands, so that it can be resumed at any time.
 
 - [x] 1. Database, search, add/edit/delete, import and export
 - [x] 2. "By year" and "By author" tabs
-- [ ] 3. Languages (English, Spanish, Catalan), themes, text size, icon (show 3 options first), About
+- [x] 3. Languages (English, Spanish, Catalan), themes, text size, icon, About
 - [ ] 4. Covers: Open Library, generated, chosen by the user
 - [ ] 5. Release build, README, licence
 
-Next: stage 3. Lluis approved stage 1 and chooses the icon from three options.
+Next: stage 4, covers. The credit to Open Library goes in the About window.
 
 ## How to run
 
@@ -19,6 +19,7 @@ Next: stage 3. Lluis approved stage 1 and chooses the icon from three options.
 - `cargo run --example screenshots` uses the real window with invented
   books and saves pictures in `screenshots/` (not in the repository).
 - `cargo run --example screenshots -- many` times each view with 3,000 books.
+- `cargo run --example icon` makes `assets/icon.ico` again from `icon.svg`.
 - `cargo build --release` makes `target/release/JaLlegit.exe`.
 - The variable `JA_LLEGIT_DATA` chooses another data folder.
 
@@ -33,18 +34,21 @@ Next: stage 3. Lluis approved stage 1 and chooses the icon from three options.
 | `src/app.rs` | Connects the screens with the library |
 | `src/i18n.rs`, `build.rs`, `lang/*.toml` | Texts; the build checks that all languages have the same keys |
 | `ui/*.slint` | Screens; colours and sizes in `theme.slint`, tabs in `browse.slint` |
+| `ui/art/*.svg`, `assets/icon.*` | Original artwork; Lluis chose the closed book as icon |
 
 ## Decisions
 
 - Slint 1.19 under its Royalty-free licence 2.0. It needs the `AboutSlint`
-  widget in an About screen reachable from the main window (stage 3), or
-  the Slint badge on the download page.
+  widget, which is in the About window. Do not remove it.
 - A row in the table is one reading. Readings with the same title and author
   are shown together.
 - The title and the year are required; the author may be empty.
 - Years go from 1900 to the current one.
 - "By year" counts readings; "By author" counts different books, and a click on
   a book read several times lists its readings.
+- The first language is that of Windows, if the app has it; otherwise English.
+  A new language only needs a new file in `lang/`.
+- Import and Export are in Settings, to keep the main screen simple.
 - After an internal error the app writes `data/error.log`, explains and closes.
 - An empty format counts as paper. A format that is not understood is imported
   as paper and listed in the report.

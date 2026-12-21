@@ -99,7 +99,7 @@ fn main() {
     step(Box::new(|a| {
         assert_eq!(a.ui.get_query(), "");
         // "2026 · Paper" of the first book.
-        click(a, 765.0, 266.0);
+        click(a, 765.0, 284.0);
     }));
     step(Box::new(|a| {
         assert!(a.ui.get_editor_open(), "a click on a reading opens it");
@@ -127,24 +127,24 @@ fn main() {
     step(Box::new(|a| shot(a, "12-exported")));
     step(Box::new(|a| {
         a.ui.set_toast("".into());
-        click(a, 150.0, 92.0);
+        click(a, 150.0, 110.0);
     }));
     step(Box::new(|a| {
         assert_eq!(a.ui.get_tab(), 1, "a click opens the tab");
         shot(a, "13-by-year");
-        click(a, 80.0, 180.0);
+        click(a, 80.0, 204.0);
     }));
     step(Box::new(|a| {
         assert_eq!(a.ui.get_group_index(), 1, "a click chooses a year");
         press(a, Key::DownArrow);
         assert_eq!(a.ui.get_group_index(), 2, "the arrows move in the list");
-        click(a, 260.0, 92.0);
+        click(a, 260.0, 110.0);
     }));
     step(Box::new(|a| {
         assert_eq!(a.ui.get_tab(), 2);
         shot(a, "14-by-author");
         // The first author's first book has been read three times.
-        click(a, 390.0, 260.0);
+        click(a, 390.0, 280.0);
     }));
     step(Box::new(|a| {
         assert!(a.ui.get_readings_open(), "a re-read book shows its readings");
@@ -153,13 +153,43 @@ fn main() {
     }));
     step(Box::new(|a| {
         assert!(!a.ui.get_readings_open());
-        slint::quit_event_loop().unwrap();
+        a.ui.set_settings_open(true);
+        a.ui.invoke_setting_chosen("language".into(), "ca".into());
     }));
+    step(Box::new(|a| shot(a, "20-settings-ca")));
+    for theme in 0..5 {
+        for mode in 1..3 {
+            step(Box::new(move |a| {
+                a.ui.set_settings_open(false);
+                a.ui.set_tab(if mode == 1 { 0 } else { 1 });
+                a.ui.invoke_setting_chosen("theme".into(), theme.to_string().into());
+                a.ui.invoke_setting_chosen("mode".into(), mode.to_string().into());
+            }));
+            step(Box::new(move |a| shot(a, &format!("21-theme-{theme}-{mode}"))));
+        }
+    }
+    step(Box::new(|a| {
+        a.ui.invoke_setting_chosen("language".into(), "es".into());
+        a.ui.invoke_setting_chosen("theme".into(), "1".into());
+        a.ui.invoke_setting_chosen("mode".into(), "1".into());
+        a.ui.invoke_setting_chosen("scale".into(), "1.45".into());
+        a.ui.set_tab(0);
+        a.ui.invoke_tab_changed();
+    }));
+    step(Box::new(|a| shot(a, "22-largest-text")));
+    step(Box::new(|a| a.ui.set_settings_open(true)));
+    step(Box::new(|a| shot(a, "23-largest-settings")));
+    step(Box::new(|a| {
+        a.ui.set_settings_open(false);
+        a.ui.set_about_open(true);
+    }));
+    step(Box::new(|a| shot(a, "24-about")));
+    step(Box::new(|_| slint::quit_event_loop().unwrap()));
 
     let steps = RefCell::new(steps);
     let timer = Timer::default();
     let runner = app.clone();
-    timer.start(TimerMode::Repeated, Duration::from_millis(350), move || {
+    timer.start(TimerMode::Repeated, Duration::from_millis(200), move || {
         let next = steps.borrow_mut().pop_front();
         if let Some(next) = next {
             next(&runner);

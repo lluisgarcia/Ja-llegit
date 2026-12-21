@@ -9,6 +9,12 @@ pub struct Lang {
 }
 
 impl Lang {
+    /// The language of Windows if the app has it, or English.
+    pub fn of_system() -> Self {
+        let locale = sys_locale::get_locale().unwrap_or_default();
+        Self::new(locale.split(['-', '_']).next().unwrap_or_default())
+    }
+
     /// The language with this code, or English.
     pub fn new(code: &str) -> Self {
         let found = LANGUAGES.iter().find(|l| l.0 == code);

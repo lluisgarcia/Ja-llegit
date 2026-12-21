@@ -352,6 +352,8 @@ fn gallery(app: Rc<App>) {
         ("starlight", "en", "2", "2", 1, 0, ""),
         ("oak-library", "ca", "3", "1", 2, 0, ""),
         ("deep-sea", "es", "4", "2", 1, 0, ""),
+        ("light", "en", "0", "1", 0, 0, ""),
+        ("dark", "en", "0", "2", 0, 0, ""),
         ("search", "en", "0", "1", 0, 0, "cami"),
         ("not-read-yet", "en", "1", "1", 0, 0, "The Glass Beekeeper"),
     ];

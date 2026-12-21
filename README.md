@@ -19,6 +19,10 @@ my mother, who has read more than a thousand.
 - English, Spanish and Catalan. Light and dark, four illustrated themes and
   larger text. It starts in English; the language is in Settings.
 
+| Light | Dark |
+| --- | --- |
+| ![The list of books, light](docs/light.png) | ![The list of books, dark](docs/dark.png) |
+
 | By year, Starlight theme | By author, Oak Library theme, in Catalan |
 | --- | --- |
 | ![Covers of the books read in 2026](docs/starlight.png) | ![Covers of the books of one author](docs/oak-library.png) |

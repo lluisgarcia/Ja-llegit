@@ -10,7 +10,9 @@ Where the work stands, so that it can be resumed at any time.
 - [x] 4. Covers: Open Library, generated, chosen by the user
 - [ ] 5. Release build, README, licence
 
-Next: stage 5. Choose the licence of the code with Lluis, write the README.
+Next: finish stage 5. Done: MIT licence, README, `tools/third_party.py` (library
+licences). Left: licence in the About window, version number, final build. No
+contact email for Open Library (decided by Lluis).
 
 ## How to run
 
@@ -59,8 +61,12 @@ Next: stage 5. Choose the licence of the code with Lluis, write the README.
 - `books.cover`: NULL = automatic, "" = drawn by choice, otherwise an image of
   the user, shared by all the readings of the book.
 - After an internal error the app writes `data/error.log`, explains and closes.
-- An empty format counts as paper. A format that is not understood is imported
-  as paper and listed in the report.
+- Formats: physical, digital, audio (asked by Lluis). The import knows their
+  names in the three languages. An empty format counts as physical; one that is
+  not understood is imported as physical and listed in the report. English says
+  "Physical", because "paper" could be an academic paper.
+- Before a new version changes the structure of the database, a copy goes to
+  `backups/before-upgrade-*.db`.
 - Adding a duplicate by hand warns and allows "Save anyway"; import always
   skips duplicates.
 - Search also ignores punctuation (`colleccio` finds `Col·lecció`); the

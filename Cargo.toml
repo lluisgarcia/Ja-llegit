@@ -35,6 +35,5 @@ image = { version = "0.25", default-features = false, features = ["png", "ico"] 
 resvg = { version = "0.51", default-features = false }
 
 [profile.release]
-lto = true
-codegen-units = 1
+lto = "thin"
 strip = true

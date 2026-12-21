@@ -9,7 +9,7 @@ export { Tr, Theme }
 
 export struct Reading { id: int, label: string }
 export struct BookRow { title: string, author: string, read: string, readings: [Reading] }
-export struct ImportRow { row: string, title: string, author: string, year: string, status: string, ok: bool }
+export struct ImportRow { row: string, title: string, author: string, year: string, format: string, status: string, ok: bool }
 
 component BookCard inherits Rectangle {
     in property <BookRow> book;
@@ -98,8 +98,9 @@ component ImportTable inherits Rectangle {
                 Cell { text: r.row; width: Theme.px(76); color: Theme.soft-text; }
                 Cell { text: r.title; horizontal-stretch: 3; preferred-width: 0px; }
                 Cell { text: r.author; horizontal-stretch: 2; preferred-width: 0px; }
-                Cell { text: r.year; width: Theme.px(90); }
-                Cell { text: r.status; width: Theme.px(270); color: r.ok ? Theme.accent : Theme.danger; }
+                Cell { text: r.year; width: Theme.px(80); }
+                Cell { text: r.format; width: Theme.px(100); }
+                Cell { text: r.status; width: Theme.px(230); color: r.ok ? Theme.accent : Theme.danger; }
             }
         }
     }
@@ -159,7 +160,7 @@ export component AppWindow inherits Window {
     in-out property <string> editor-title;
     in-out property <string> editor-author;
     in-out property <string> editor-year;
-    in-out property <bool> editor-digital;
+    in-out property <int> editor-format;  // Physical, digital, audio.
     in-out property <string> editor-note;
     in-out property <string> editor-error;
     in-out property <bool> editor-duplicate;
@@ -202,6 +203,7 @@ export component AppWindow inherits Window {
     in-out property <bool> import-header;
     in property <[ImportRow]> import-rows;
     in property <string> import-summary;
+    in property <bool> import-unknown;  // Some formats were not understood.
     in property <string> import-button;
     in property <bool> import-possible;
     callback import-file();
@@ -413,34 +415,30 @@ export component AppWindow inherits Window {
                     edited => { root.editor-changed(); }
                     accepted => { root.editor-save(false); }
                 }
+                Label { text: Tr.year_read; }
                 HorizontalLayout {
-                    spacing: Theme.px(24);
-                    VerticalLayout {
-                        spacing: Theme.px(8);
-                        Label { text: Tr.year_read; }
-                        HorizontalLayout {
-                            spacing: Theme.px(6);
-                            Btn { text: "−"; clicked => { root.editor-step-year(-1); } }
-                            Field {
-                                width: Theme.px(84);
-                                height: Theme.px(40);
-                                text <=> root.editor-year;
-                                label: Tr.year_read;
-                                input-type: number;
-                                edited => { root.editor-changed(); }
-                                accepted => { root.editor-save(false); }
-                            }
-                            Btn { text: "+"; clicked => { root.editor-step-year(1); } }
-                        }
+                    spacing: Theme.px(6);
+                    alignment: start;
+                    Btn { text: "−"; clicked => { root.editor-step-year(-1); } }
+                    Field {
+                        width: Theme.px(84);
+                        height: Theme.px(40);
+                        text <=> root.editor-year;
+                        label: Tr.year_read;
+                        input-type: number;
+                        edited => { root.editor-changed(); }
+                        accepted => { root.editor-save(false); }
                     }
-                    VerticalLayout {
-                        spacing: Theme.px(8);
-                        Label { text: Tr.format; }
-                        HorizontalLayout {
-                            spacing: Theme.px(6);
-                            Btn { text: Tr.physical; primary: !root.editor-digital; clicked => { root.editor-digital = false; } }
-                            Btn { text: Tr.digital; primary: root.editor-digital; clicked => { root.editor-digital = true; } }
-                        }
+                    Btn { text: "+"; clicked => { root.editor-step-year(1); } }
+                }
+                Label { text: Tr.format; }
+                HorizontalLayout {
+                    spacing: Theme.px(6);
+                    alignment: start;
+                    for name[i] in [Tr.physical, Tr.digital, Tr.audio]: Btn {
+                        text: name;
+                        primary: root.editor-format == i;
+                        clicked => { root.editor-format = i; }
                     }
                 }
             }
@@ -525,6 +523,7 @@ export component AppWindow inherits Window {
             text: root.import-rows.length > 0 ? Tr.import_report_help : Tr.import_report_clean;
             color: Theme.soft-text;
         }
+        if root.import-unknown: Label { text: Tr.import_unknown_help; color: Theme.soft-text; wrap: word-wrap; }
         if root.import-rows.length > 0: ImportTable { rows: root.import-rows; min-height: Theme.px(220); }
         HorizontalLayout {
             spacing: Theme.px(8);

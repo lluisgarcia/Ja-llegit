@@ -512,7 +512,7 @@ impl App {
         ui.set_editor_title(book.title.as_str().into());
         ui.set_editor_author(book.author.as_str().into());
         ui.set_editor_year(book.year.to_string().into());
-        ui.set_editor_digital(book.format == Format::Digital);
+        ui.set_editor_format(Format::ALL.iter().position(|f| *f == book.format).unwrap_or(0) as i32);
         {
             let mut state = self.state.borrow_mut();
             state.editor_cover = book.cover.clone();
@@ -525,7 +525,7 @@ impl App {
     /// The book as written in the editor, without its cover.
     fn editor_text(&self) -> Book {
         let ui = &self.ui;
-        let format = if ui.get_editor_digital() { Format::Digital } else { Format::Physical };
+        let format = Format::ALL.get(ui.get_editor_format() as usize).copied().unwrap_or(Format::Physical);
         let year = ui.get_editor_year().trim().parse().unwrap_or(0);
         let id = ui.get_editor_id().into();
         Book { id, ..Book::new(&ui.get_editor_title(), &ui.get_editor_author(), year, format) }
@@ -730,6 +730,8 @@ impl App {
         ui.set_import_summary(summary("import_summary", &import.lines, lang));
         ui.set_import_button(lang.fill("import_now", &[("n", &new.to_string())]).into());
         ui.set_import_possible(new > 0);
+        let unknown = |l: &Line| matches!(l.outcome, Outcome::New { format_guessed: true, .. });
+        ui.set_import_unknown(import.lines.iter().any(unknown));
         ui.set_import_rows(model(import.lines.iter().map(|l| import_row(l, lang)).collect()));
     }
 
@@ -841,7 +843,7 @@ fn author_or_unknown(author: &str, lang: Lang) -> SharedString {
 }
 
 fn format_name(format: Format, lang: Lang) -> &'static str {
-    lang.get(if format == Format::Digital { "digital" } else { "physical" })
+    lang.get(format.code())
 }
 
 fn summary(text: &str, lines: &[Line], lang: Lang) -> SharedString {
@@ -869,6 +871,11 @@ fn import_row(line: &Line, lang: Lang) -> ImportRow {
         title: line.title.as_str().into(),
         author: line.author.as_str().into(),
         year: line.year.as_str().into(),
+        // What was understood; otherwise, what the file says.
+        format: match &line.outcome {
+            Outcome::New { book, format_guessed: false } => format_name(book.format, lang).into(),
+            _ => line.format.as_str().into(),
+        },
         status: lang.get(status).into(),
         ok: matches!(line.outcome, Outcome::New { .. }),
     }

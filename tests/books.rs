@@ -186,6 +186,7 @@ fn a_list_exported_in_any_language_can_be_imported() {
     let path = folder("languages").join("out.xlsx");
     let mut l = library(&[("El camí de sal", "Àngela Puigverd", 2019)]);
     l.add(&Book::new("Nit de fars", "Pol Riudor", 2022, Format::Digital)).unwrap();
+    l.add(&Book::new("Vent de llevant", "Pol Riudor", 2023, Format::Audio)).unwrap();
     for (code, _) in LANGUAGES {
         xlsx::write(&path, &l, Lang::new(code)).unwrap();
         let sheet = &xlsx::read(&path).unwrap()[0];
@@ -197,7 +198,7 @@ fn a_list_exported_in_any_language_can_be_imported() {
                 other => panic!("{code}: {other:?}"),
             })
             .collect();
-        assert_eq!(formats, [PAPER, Format::Digital], "{code}");
+        assert_eq!(formats, Format::ALL, "{code}");
     }
 }
 
@@ -264,6 +265,27 @@ fn import_sorts_rows_into_new_skipped_and_bad() {
             "12 new 2020 Physical true",
         ]
     );
+}
+
+#[test]
+fn formats_are_understood_in_three_languages() {
+    let cases = [
+        (Some(Format::Physical), "físic|FISIC|paper|Paper|en paper|físico|Papel|physical|tapa dura|llibre|libro|P|"),
+        (Some(Format::Digital), "digital|DIGITAL |e-book|eBook|Kindle|llibre digital|libro electrónico|D"),
+        (Some(Format::Audio), "audio|Àudio|AUDIO|audiolibro|audio libro|audiollibre|àudio llibre|audiobook|A"),
+        // Kinds of text, not formats: shown to the user as not understood.
+        (None, "article|artículo|treball de recerca|trabajo de investigación|pergamí"),
+    ];
+    for (format, names) in cases {
+        for name in names.split('|') {
+            let rows = vec![(1, vec![text("Nit de fars"), text("Pol Riudor"), Cell::Number(2021.0), text(name)])];
+            let sheet = Sheet { name: String::new(), first_column: 0, rows };
+            let line = sheet.analyse(&sheet.guess(), &library(&[]), 2026).remove(0);
+            let Outcome::New { book, format_guessed } = line.outcome else { panic!("{name}") };
+            assert_eq!((!format_guessed).then_some(book.format), format, "{name}");
+            assert_eq!(line.format, name.trim());
+        }
+    }
 }
 
 #[test]
@@ -497,7 +519,8 @@ fn covers_are_remembered_and_shared_by_all_readings() {
 
 #[test]
 fn list_from_the_first_version_is_upgraded() {
-    let path = folder("upgrade").join("library.db");
+    let dir = folder("upgrade");
+    let path = dir.join("library.db");
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "CREATE TABLE books (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, author TEXT NOT NULL,
@@ -508,8 +531,16 @@ fn list_from_the_first_version_is_upgraded() {
     )
     .unwrap();
     drop(db);
+    let mut l = storage::start(&dir).unwrap().library;
+    let old = l.books().next().unwrap().clone();
+    assert_eq!((l.len(), old.id, old.year, old.format), (1, 1, 2022, Format::Digital));
+    l.add(&Book::new("Vent de llevant", "Pol Riudor", 2023, Format::Audio)).unwrap();
+    // The list is kept as it was, once.
+    assert_eq!(backups(&dir).len(), 1);
+    drop(l);
+    assert_eq!(storage::start(&dir).unwrap().library.len(), 2);
+    assert_eq!(backups(&dir).iter().filter(|n| n.starts_with("before-upgrade-")).count(), 1);
     let mut l = Library::open(&path).unwrap();
-    assert_eq!(l.len(), 1);
     l.set_found_cover("Nit de fars", "Pol Riudor", None, NaiveDate::default()).unwrap();
 }
 

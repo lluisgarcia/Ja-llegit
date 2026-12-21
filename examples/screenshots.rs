@@ -84,7 +84,7 @@ fn main() {
             a.ui.set_editor_title((*t).into());
             a.ui.set_editor_author((*au).into());
             a.ui.set_editor_year(y.to_string().into());
-            a.ui.set_editor_digital(*digital);
+            a.ui.set_editor_format(i32::from(*digital));
             a.ui.invoke_editor_save(false);
             assert!(!a.ui.get_editor_open());
         }
@@ -278,7 +278,7 @@ fn make_excel(path: &Path) {
         ["Título", "Autora", "Año", "Formato"],
         ["El Cami de Sal", "Angela  Puigverd", "2019", "papel"],
         ["El camí de sal", "Àngela Puigverd", "2015", "papel"],
-        ["Los inviernos de Nora", "Remedios Alcor", "2021", "digital"],
+        ["Los inviernos de Nora", "Remedios Alcor", "2021", "audiolibro"],
         ["Una lámpara en el puerto", "Íñigo Valdeón", "leído en 2020", "pergamino"],
         ["", "Pol Riudor", "2021", "papel"],
         ["Sin fecha", "Pol Riudor", "", "papel"],

@@ -9,7 +9,7 @@ use std::{
 };
 
 pub const MIN_YEAR: i32 = 1900;
-const SCHEMA_VERSION: i32 = 2;
+pub const SCHEMA_VERSION: i32 = 3;
 /// A book without cover is looked up again after this many days.
 const RETRY_DAYS: i64 = 60;
 
@@ -17,13 +17,19 @@ const RETRY_DAYS: i64 = 60;
 pub enum Format {
     Physical,
     Digital,
+    Audio,
 }
 
 impl Format {
-    fn code(self) -> &'static str {
+    /// In the order shown in the editor.
+    pub const ALL: [Format; 3] = [Format::Physical, Format::Digital, Format::Audio];
+
+    /// The name in the database, and of its text in the language files.
+    pub fn code(self) -> &'static str {
         match self {
             Format::Physical => "physical",
             Format::Digital => "digital",
+            Format::Audio => "audio",
         }
     }
 }
@@ -167,6 +173,25 @@ impl Library {
             )?;
             tx.commit()?;
         }
+        if version < 3 {
+            // SQLite cannot change a CHECK, so the table is made again.
+            let tx = conn.transaction()?;
+            tx.execute_batch(
+                "CREATE TABLE books_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    author TEXT NOT NULL,
+                    year INTEGER NOT NULL,
+                    format TEXT NOT NULL CHECK (format IN ('physical', 'digital', 'audio')),
+                    cover TEXT
+                 );
+                 INSERT INTO books_new SELECT id, title, author, year, format, cover FROM books;
+                 DROP TABLE books;
+                 ALTER TABLE books_new RENAME TO books;
+                 PRAGMA user_version = 3;",
+            )?;
+            tx.commit()?;
+        }
         let entries = conn
             .prepare("SELECT id, title, author, year, format, cover FROM books ORDER BY id")?
             .query_map([], |r| {
@@ -176,7 +201,7 @@ impl Library {
                     title: r.get(1)?,
                     author: r.get(2)?,
                     year: r.get(3)?,
-                    format: if format == "digital" { Format::Digital } else { Format::Physical },
+                    format: Format::ALL.into_iter().find(|f| f.code() == format).unwrap_or(Format::Physical),
                     cover: r.get(5)?,
                 }))
             })?

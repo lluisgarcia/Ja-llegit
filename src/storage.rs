@@ -1,6 +1,6 @@
 //! The data folder beside the .exe: database, backups, recovery.
 
-use crate::library::{Library, OpenError};
+use crate::library::{Library, OpenError, SCHEMA_VERSION};
 use std::{
     collections::HashSet,
     fs::{self, File, TryLockError},
@@ -54,6 +54,9 @@ pub fn start(dir: &Path) -> Result<Started, StartError> {
     let storage = Storage { dir: dir.to_path_buf(), _lock: lock };
     let db = storage.database();
     let existed = db.exists();
+    if existed {
+        storage.backup_before_upgrade();
+    }
     match Library::open(&db) {
         Ok(library) => Ok(Started { storage, library, recovered: None }),
         Err(OpenError::Newer) => Err(StartError::Newer),
@@ -131,6 +134,22 @@ impl Storage {
         Ok(())
     }
 
+    /// Keeps the list as it was before a new version of the app changes its
+    /// structure. A problem here is not fatal: the change itself is all or
+    /// nothing, and a damaged file is dealt with when it is opened.
+    fn backup_before_upgrade(&self) {
+        let copy = || -> rusqlite::Result<()> {
+            let db = rusqlite::Connection::open(self.database())?;
+            let version: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            if (1..SCHEMA_VERSION).contains(&version) {
+                let path = self.backups().join(format!("before-upgrade-{}.db", stamp()));
+                db.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+            }
+            Ok(())
+        };
+        let _ = copy();
+    }
+
     pub fn backup_before_import(&self, library: &Library) -> io::Result<()> {
         if library.is_empty() {
             return Ok(());
@@ -151,6 +170,7 @@ impl Storage {
         let failed = || StartError::Damaged(self.dir.clone());
         let mut backups = self.list("library-");
         backups.extend(self.list("before-import-"));
+        backups.extend(self.list("before-upgrade-"));
         let modified = |n: &String| fs::metadata(self.backups().join(n)).and_then(|m| m.modified()).ok();
         backups.sort_by_key(|n| std::cmp::Reverse(modified(n)));
 

@@ -70,6 +70,8 @@ pub struct Line {
     pub title: String,
     pub author: String,
     pub year: String,
+    /// As written in the file.
+    pub format: String,
     pub outcome: Outcome,
 }
 
@@ -174,7 +176,8 @@ impl Sheet {
                 },
             };
             let year = year.map_or_else(|_| at(m.year).text(), |y| y.to_string());
-            lines.push(Line { row: *row, title, author, year, outcome });
+            let format = at(m.format).text();
+            lines.push(Line { row: *row, title, author, year, format, outcome });
         }
         lines
     }
@@ -217,21 +220,30 @@ fn read_year(cell: &Cell, this_year: i32) -> Result<i32, Problem> {
     }
 }
 
-/// `None` when something is written but not understood. Empty means paper.
+/// `None` when something is written but not understood. Empty means physical.
 fn read_format(cell: &Cell) -> Option<Format> {
     const DIGITAL: &[&str] = &[
-        "digital", "ebook", "ebooks", "kindle", "kobo", "epub", "pdf", "electronic", "electronico", "e", "d",
+        "digital", "ebook", "ebooks", "kindle", "kobo", "epub", "pdf", "electronic", "electronica", "electronico",
     ];
+    // "Paper" is Catalan for paper. An academic paper is not a format: "article"
+    // or "treball de recerca" are left for the user to decide.
     const PHYSICAL: &[&str] = &[
-        "physical", "fisico", "fisic", "paper", "papel", "paperback", "hardback", "hardcover", "book", "libro",
-        "llibre", "p", "f",
+        "physical", "fisico", "fisica", "fisic", "paper", "papel", "paperback", "hardback", "hardcover", "printed",
+        "impreso", "impres", "tapa", "bolsillo", "butxaca", "book", "libro", "llibre",
     ];
     let text = search_key(&cell.text());
     let has = |list: &[&str]| text.split(' ').any(|w| list.contains(&w));
-    if text.is_empty() {
-        Some(Format::Physical)
+    match text.as_str() {
+        "" | "p" | "f" => return Some(Format::Physical),
+        "d" | "e" | "e book" | "e books" => return Some(Format::Digital),
+        "a" => return Some(Format::Audio),
+        _ => {}
+    }
+    // From the most to the least precise: an "audio llibre" is also a "llibre",
+    // and so is a "llibre digital".
+    if text.split(' ').any(|w| w.starts_with("audio") || w == "audible" || w == "mp3") {
+        Some(Format::Audio)
     } else if has(DIGITAL) {
-        // Checked first: "libro digital" and "e-book" are digital.
         Some(Format::Digital)
     } else if has(PHYSICAL) {
         Some(Format::Physical)
@@ -255,12 +267,11 @@ pub fn write(path: &Path, library: &Library, lang: Lang) -> Result<(), Box<dyn E
         sheet.set_column_width(c, width)?;
     }
     for (r, b) in (1u32..).zip(&books) {
-        let format = if b.format == Format::Digital { "digital" } else { "physical" };
         // Always as text, so that a title starting with "=" is not a formula.
         sheet.write_string(r, 0, &b.title)?;
         sheet.write_string(r, 1, &b.author)?;
         sheet.write_number(r, 2, b.year)?;
-        sheet.write_string(r, 3, lang.get(format))?;
+        sheet.write_string(r, 3, lang.get(b.format.code()))?;
     }
     sheet.set_freeze_panes(1, 0)?;
     sheet.autofilter(0, 0, books.len() as u32, 3)?;

@@ -161,6 +161,7 @@ impl App {
         });
         let app = Rc::new(App { ui, state, toast: Timer::default(), still: Timer::default(), finder, reader });
         app.connect();
+        app.restore_window();
         app.show_settings();
         app.refresh();
         Ok(app)
@@ -179,6 +180,13 @@ impl App {
                 });
             }};
         }
+        let weak = Rc::downgrade(self);
+        self.ui.window().on_close_requested(move || {
+            if let Some(app) = weak.upgrade() {
+                app.save_window();
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
         on!(on_search, |app| app.refresh());
         on!(on_rows_moved, |app, first, count| app.rows_moved(first, count));
         on!(on_tab_changed, |app| app.refresh());
@@ -206,6 +214,48 @@ impl App {
         on!(on_import_header_changed, |app| app.import_header_changed());
         on!(on_import_mapping_changed, |app| app.import_mapping_changed());
         on!(on_import_run, |app| app.run_import());
+    }
+
+    /// The window opens as it was closed: "1200x800", or "1200x800 maximized".
+    fn restore_window(&self) {
+        let saved = self.state.borrow().library.setting("window").unwrap_or_default();
+        let window = self.ui.window();
+        let mut maximized = saved.ends_with("maximized");
+        if let Some((width, height)) = window_size(&saved) {
+            let scale = window.scale_factor();
+            let (most_wide, most_high) = screen_size();
+            let title_bar = 40.0;
+            let (room_wide, room_high) = (most_wide / scale, most_high / scale - title_bar);
+            // The list may come from a computer with a larger screen.
+            maximized |= width > room_wide || height > room_high;
+            let (width, height) = (width.min(room_wide), height.min(room_high));
+            window.set_size(slint::LogicalSize::new(width, height));
+            // In the middle: Windows could put a large one partly out of sight.
+            let place = slint::LogicalPosition::new((room_wide - width) / 2.0, (room_high - height) / 2.0);
+            window.set_position(place);
+        }
+        if maximized {
+            window.set_maximized(true);
+        }
+    }
+
+    fn save_window(&self) {
+        let window = self.ui.window();
+        if window.is_minimized() {
+            return;
+        }
+        let state = self.state.borrow();
+        let maximized = window.is_maximized();
+        let (width, height) = if maximized {
+            // The size to go back to is the one from before.
+            window_size(&state.library.setting("window").unwrap_or_default()).unwrap_or((1000.0, 700.0))
+        } else {
+            let size = window.size().to_logical(window.scale_factor());
+            (size.width, size.height)
+        };
+        let end = if maximized { " maximized" } else { "" };
+        // If this fails, the window only opens with the size it had before.
+        let _ = state.library.set_setting("window", &format!("{width:.0}x{height:.0}{end}"));
     }
 
     fn lang(&self) -> Lang {
@@ -906,6 +956,23 @@ fn book_row(g: &Group, lang: Lang) -> BookRow {
         cover: slint::Image::default(),
         has_cover: false,
     }
+}
+
+fn window_size(saved: &str) -> Option<(f32, f32)> {
+    let (width, height) = saved.split(' ').next()?.split_once('x')?;
+    let size: (f32, f32) = (width.parse().ok()?, height.parse().ok()?);
+    (size.0 >= 1.0 && size.1 >= 1.0).then_some(size)
+}
+
+/// The room for a window on the main screen, in pixels.
+fn screen_size() -> (f32, f32) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        safe fn GetSystemMetrics(index: i32) -> i32;
+    }
+    const SM_CXMAXIMIZED: i32 = 61;
+    const SM_CYMAXIMIZED: i32 = 62;
+    (GetSystemMetrics(SM_CXMAXIMIZED) as f32, GetSystemMetrics(SM_CYMAXIMIZED) as f32)
 }
 
 /// How many books were looked up today, saved as "2026-12-21 14".

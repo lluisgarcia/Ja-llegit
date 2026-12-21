@@ -73,6 +73,9 @@ if "--with-list" in sys.argv:
         source = sqlite3.connect(f"file:{(data / 'library.db').as_posix()}?mode=ro", uri=True)
         target = sqlite3.connect(copy)
         source.backup(target)
+        # The size of the window belongs to this screen.
+        target.execute("DELETE FROM settings WHERE key = 'window'")
+        target.commit()
         print(target.execute("SELECT count(*) FROM books").fetchone()[0], "readings in the list")
         source.close()
         target.close()

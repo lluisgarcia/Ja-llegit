@@ -10,7 +10,7 @@ Where the work stands, so that it can be resumed at any time.
 - [x] 4. Covers: Open Library, generated, chosen by the user
 - [x] 5. Release build, README, licence
 
-Version 1.1.0 is ready: covers also in the search list. Next: whatever Lluis finds when importing the real list.
+Version 1.1.1 is ready: it remembers the size of the window. Next: whatever Lluis finds when importing the real list.
 After changing the dependencies, run `python tools/third_party.py`: the About
 window shows that file. No contact email for Open Library (decided by Lluis).
 
@@ -66,6 +66,8 @@ window shows that file. No contact email for Open Library (decided by Lluis).
   in the table `covers`; a book not found is tried again after 60 days.
 - In the search list only the rows near the screen hold a picture, so that long
   lists do not fill the memory.
+- The size of the window is saved on closing, in the setting `window`, without
+  its position: a screen may be missing the next time.
 - `books.cover`: NULL = automatic, "" = drawn by choice, otherwise an image of
   the user, shared by all the readings of the book.
 - After an internal error the app writes `data/error.log`, explains and closes.

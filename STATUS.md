@@ -7,10 +7,10 @@ Where the work stands, so that it can be resumed at any time.
 - [x] 1. Database, search, add/edit/delete, import and export
 - [x] 2. "By year" and "By author" tabs
 - [x] 3. Languages (English, Spanish, Catalan), themes, text size, icon, About
-- [ ] 4. Covers: Open Library, generated, chosen by the user
+- [x] 4. Covers: Open Library, generated, chosen by the user
 - [ ] 5. Release build, README, licence
 
-Next: stage 4, covers. The credit to Open Library goes in the About window.
+Next: stage 5. Choose the licence of the code with Lluis, write the README.
 
 ## How to run
 
@@ -19,6 +19,8 @@ Next: stage 4, covers. The credit to Open Library goes in the About window.
 - `cargo run --example screenshots` uses the real window with invented
   books and saves pictures in `screenshots/` (not in the repository).
 - `cargo run --example screenshots -- many` times each view with 3,000 books.
+- `cargo run --example screenshots -- online` finds real covers;
+  `cargo test real_open -- --ignored` does it without a window.
 - `cargo run --example icon` makes `assets/icon.ico` again from `icon.svg`.
 - `cargo build --release` makes `target/release/JaLlegit.exe`.
 - The variable `JA_LLEGIT_DATA` chooses another data folder.
@@ -32,6 +34,7 @@ Next: stage 4, covers. The credit to Open Library goes in the About window.
 | `src/text.rs` | Comparison without case, accents or extra spaces |
 | `src/xlsx.rs` | Excel import and export |
 | `src/app.rs` | Connects the screens with the library |
+| `src/covers.rs` | Finds covers on Open Library, reads and saves them, imports images |
 | `src/i18n.rs`, `build.rs`, `lang/*.toml` | Texts; the build checks that all languages have the same keys |
 | `ui/*.slint` | Screens; colours and sizes in `theme.slint`, tabs in `browse.slint` |
 | `ui/art/*.svg`, `assets/icon.*` | Original artwork; Lluis chose the closed book as icon |
@@ -49,6 +52,12 @@ Next: stage 4, covers. The credit to Open Library goes in the About window.
 - The first language is that of Windows, if the app has it; otherwise English.
   A new language only needs a new file in `lang/`.
 - Import and Export are in Settings, to keep the main screen simple.
+- Covers follow the rules of Open Library: a descriptive User-Agent, only the
+  books on screen, one search per author when possible, one request every 3
+  seconds, at most 150 books a day, and silence after an error. Answers are kept
+  in the table `covers`; a book not found is tried again after 60 days.
+- `books.cover`: NULL = automatic, "" = drawn by choice, otherwise an image of
+  the user, shared by all the readings of the book.
 - After an internal error the app writes `data/error.log`, explains and closes.
 - An empty format counts as paper. A format that is not understood is imported
   as paper and listed in the report.

@@ -1,6 +1,6 @@
 [package]
 name = "ja-llegit"
-version = "0.1.0"
+version = "0.4.0"
 edition = "2024"
 description = "Ja Llegit: a small, portable database of the books you have already read"
 publish = false
@@ -20,6 +20,9 @@ rust_xlsxwriter = "0.106"
 rfd = "0.18"
 unicode-normalization = "0.1"
 sys-locale = "0.3"
+serde_json = "1"
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default", "win-system-proxy"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [build-dependencies]

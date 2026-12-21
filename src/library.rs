@@ -1,6 +1,7 @@
 //! The list of books: kept in SQLite, with a copy in memory for searching.
 
 use crate::text::{key, search_key, tidy};
+use chrono::NaiveDate;
 use rusqlite::{Connection, params};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -8,7 +9,9 @@ use std::{
 };
 
 pub const MIN_YEAR: i32 = 1900;
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
+/// A book without cover is looked up again after this many days.
+const RETRY_DAYS: i64 = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -33,6 +36,8 @@ pub struct Book {
     pub author: String,
     pub year: i32,
     pub format: Format,
+    /// `None`: found automatically. `""`: the drawn one, by choice of the user.
+    /// Otherwise the file of an image chosen by the user.
     pub cover: Option<String>,
 }
 
@@ -99,9 +104,16 @@ impl From<rusqlite::Error> for OpenError {
     }
 }
 
+/// The result of looking for a cover: its file, or none, and when.
+struct Lookup {
+    file: Option<String>,
+    day: NaiveDate,
+}
+
 pub struct Library {
     conn: Connection,
     entries: Vec<Entry>,
+    lookups: HashMap<(String, String), Lookup>,
 }
 
 impl Library {
@@ -141,6 +153,20 @@ impl Library {
             )?;
             tx.commit()?;
         }
+        if version < 2 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(
+                "CREATE TABLE covers (
+                    title TEXT NOT NULL,
+                    author TEXT NOT NULL,
+                    file TEXT,
+                    day TEXT NOT NULL,
+                    PRIMARY KEY (title, author)
+                 );
+                 PRAGMA user_version = 2;",
+            )?;
+            tx.commit()?;
+        }
         let entries = conn
             .prepare("SELECT id, title, author, year, format, cover FROM books ORDER BY id")?
             .query_map([], |r| {
@@ -155,7 +181,15 @@ impl Library {
                 }))
             })?
             .collect::<Result<_, _>>()?;
-        Ok(Library { conn, entries })
+        let lookups = conn
+            .prepare("SELECT title, author, file, day FROM covers")?
+            .query_map([], |r| {
+                let day: String = r.get(3)?;
+                let lookup = Lookup { file: r.get(2)?, day: day.parse().unwrap_or_default() };
+                Ok(((r.get(0)?, r.get(1)?), lookup))
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(Library { conn, entries, lookups })
     }
 
     pub fn len(&self) -> usize {
@@ -204,8 +238,11 @@ impl Library {
     }
 
     /// Adds all the books or, if anything fails, none.
-    /// A book with an id (one being restored) keeps it.
+    /// A book with an id (one being restored) keeps it. A new reading gets the
+    /// cover chosen for the earlier ones.
     pub fn add_many(&mut self, books: &[Book]) -> rusqlite::Result<()> {
+        let chosen: HashMap<(String, String), String> =
+            self.entries.iter().filter_map(|e| Some((e.key.clone(), e.book.cover.clone()?))).collect();
         let mut added = Vec::with_capacity(books.len());
         let tx = self.conn.transaction()?;
         {
@@ -214,8 +251,9 @@ impl Library {
             )?;
             for b in books {
                 let id = (b.id != 0).then_some(b.id);
-                insert.execute(params![id, b.title, b.author, b.year, b.format.code(), b.cover])?;
-                added.push(Entry::new(Book { id: tx.last_insert_rowid(), ..b.clone() }));
+                let cover = b.cover.clone().or_else(|| chosen.get(&b.same_book()).cloned());
+                insert.execute(params![id, b.title, b.author, b.year, b.format.code(), cover])?;
+                added.push(Entry::new(Book { id: tx.last_insert_rowid(), cover, ..b.clone() }));
             }
         }
         tx.commit()?;
@@ -230,6 +268,53 @@ impl Library {
         )?;
         if let Some(e) = self.entries.iter_mut().find(|e| e.book.id == book.id) {
             *e = Entry::new(book.clone());
+        }
+        Ok(())
+    }
+
+    /// The file of the cover to show, if there is one.
+    pub fn cover_file<'a>(&'a self, book: &'a Book) -> Option<&'a str> {
+        match &book.cover {
+            Some(file) => Some(file.as_str()).filter(|f| !f.is_empty()),
+            None => self.lookups.get(&book.same_book())?.file.as_deref(),
+        }
+    }
+
+    /// Whether it is worth looking for the cover of this book on the internet.
+    pub fn needs_cover(&self, book: &Book, today: NaiveDate) -> bool {
+        book.cover.is_none()
+            && self.lookups.get(&book.same_book()).is_none_or(|l| {
+                l.file.is_none() && (today - l.day).num_days() >= RETRY_DAYS
+            })
+    }
+
+    /// Remembers the result of looking for a cover.
+    pub fn set_found_cover(
+        &mut self,
+        title: &str,
+        author: &str,
+        file: Option<String>,
+        today: NaiveDate,
+    ) -> rusqlite::Result<()> {
+        let key = (key(title), key(author));
+        self.conn.execute(
+            "INSERT OR REPLACE INTO covers (title, author, file, day) VALUES (?1, ?2, ?3, ?4)",
+            params![key.0, key.1, file, today.to_string()],
+        )?;
+        self.lookups.insert(key, Lookup { file, day: today });
+        Ok(())
+    }
+
+    /// Sets the cover chosen by the user for every reading of this book.
+    pub fn choose_cover(&mut self, book: &Book, cover: Option<&str>) -> rusqlite::Result<()> {
+        let key = book.same_book();
+        let tx = self.conn.transaction()?;
+        for e in self.entries.iter().filter(|e| e.key == key) {
+            tx.execute("UPDATE books SET cover = ?2 WHERE id = ?1", params![e.book.id, cover])?;
+        }
+        tx.commit()?;
+        for e in self.entries.iter_mut().filter(|e| e.key == key) {
+            e.book.cover = cover.map(String::from);
         }
         Ok(())
     }

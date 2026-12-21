@@ -1,6 +1,7 @@
 //! Ja Llegit: a small, portable database of the books you have already read.
 
 pub mod app;
+pub mod covers;
 pub mod i18n;
 pub mod library;
 pub mod storage;

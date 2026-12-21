@@ -1,6 +1,7 @@
 //! Connects the user interface with the library.
 
 use crate::{
+    covers::{self, Job, Wanted},
     AppWindow, BookRow, GroupItem, ImportRow, Language, Reading, Theme, Tile,
     i18n::{self, LANGUAGES, Lang},
     library::{Book, Format, Group, Library, MIN_YEAR},
@@ -11,7 +12,14 @@ use crate::{
 };
 use chrono::{Datelike, Local};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
-use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::mpsc::Sender,
+    time::Duration,
+};
 
 const TOAST_TIME: Duration = Duration::from_secs(20);
 
@@ -21,6 +29,11 @@ struct Import {
     mapping: Mapping,
     lines: Vec<Line>,
 }
+
+/// Covers read for one year or author, and kept in memory in all (0.3 MB each).
+/// The second must be larger, or a full memory would be emptied again and again.
+const PICTURES_ON_SCREEN: usize = 200;
+const PICTURES: usize = 400;
 
 const YEARS: i32 = 1;
 const AUTHORS: i32 = 2;
@@ -35,12 +48,19 @@ struct State {
     /// What is chosen in the "By year" and "By author" tabs.
     year: Option<i32>,
     author: Option<String>,
+    /// Covers already read from disk.
+    pictures: HashMap<String, slint::Image>,
+    /// The cover as it is in the editor, and whether it was changed there.
+    editor_cover: Option<String>,
+    editor_cover_changed: bool,
 }
 
 pub struct App {
     pub ui: AppWindow,
     state: RefCell<State>,
     toast: Timer,
+    finder: Sender<Job>,
+    reader: Sender<Vec<String>>,
 }
 
 /// Starts the app and returns when its window is closed.
@@ -109,8 +129,25 @@ impl App {
         if let Some(backup) = recovered {
             ui.set_message(lang.fill("recovered", &[("backup", &backup)]).into());
         }
-        let state = RefCell::new(State { library, storage, lang, deleted: None, import: None, year: None, author: None });
-        let app = Rc::new(App { ui, state, toast: Timer::default() });
+        let covers_dir = storage.covers();
+        let state = RefCell::new(State { library, storage, lang, deleted: None, import: None, year: None,
+            author: None,
+            pictures: HashMap::new(),
+            editor_cover: None,
+            editor_cover_changed: false,
+        });
+        let weak = ui.as_weak();
+        let finder = covers::start(covers_dir.clone(), covers::internet(), covers::PAUSE, move |book, file| {
+            let (title, author) = (SharedString::from(&book.title), SharedString::from(&book.author));
+            let file = SharedString::from(file.unwrap_or_default());
+            let _ = weak.upgrade_in_event_loop(move |ui| ui.invoke_cover_found(title, author, file));
+        });
+        let weak = ui.as_weak();
+        let reader = covers::start_reader(covers_dir, move |file, pixels| {
+            let show = move |ui: AppWindow| ui.invoke_cover_loaded(file.into(), slint::Image::from_rgb8(pixels));
+            let _ = weak.upgrade_in_event_loop(show);
+        });
+        let app = Rc::new(App { ui, state, toast: Timer::default(), finder, reader });
         app.connect();
         app.show_settings();
         app.refresh();
@@ -133,6 +170,11 @@ impl App {
         on!(on_search, |app| app.refresh());
         on!(on_tab_changed, |app| app.refresh());
         on!(on_setting_chosen, |app, name, value| app.choose_setting(&name, &value));
+        on!(on_cover_found, |app, title, author, file| app.cover_found(&title, &author, &file));
+        on!(on_cover_loaded, |app, file, picture| app.cover_loaded(&file, picture));
+        on!(on_cover_imported, |app, file| app.cover_imported(&file));
+        on!(on_editor_choose_image, |app| app.choose_image());
+        on!(on_editor_set_cover, |app, drawn| app.set_editor_cover(drawn.then(String::new)));
         on!(on_group_selected, |app, index| app.select_group(index));
         on!(on_tile_opened, |app, index| app.open_tile(index));
         on!(on_add_book, |app| app.open_new());
@@ -168,6 +210,7 @@ impl App {
         theme.set_mode(number("mode").map_or(0, |n| n as i32).clamp(0, 2));
         theme.set_scale(number("scale").unwrap_or(1.0).clamp(1.0, 1.5));
         ui.invoke_follow_mode();
+        ui.set_covers(state.library.setting("covers").as_deref() != Some("off"));
         let languages = LANGUAGES.iter().map(|(code, _)| Language {
             code: (*code).into(),
             name: Lang::new(code).get("language_name").into(),
@@ -200,7 +243,137 @@ impl App {
         match self.ui.get_tab() {
             YEARS => self.show_years(),
             AUTHORS => self.show_authors(),
-            _ => self.show_search(),
+            _ => return self.show_search(),
+        }
+        self.show_covers(true);
+        self.find_covers();
+    }
+
+    // ----- Covers -----
+
+    /// Puts the covers already in memory on the tiles and, if told to, asks for
+    /// the rest.
+    fn show_covers(&self, read_missing: bool) {
+        let state = self.state.borrow();
+        let tiles = self.ui.get_tiles();
+        let mut missing = Vec::new();
+        for (i, mut tile) in tiles.iter().enumerate() {
+            let book = state.library.get(tile.id.into());
+            let file = book.and_then(|b| state.library.cover_file(b));
+            let picture = file.and_then(|f| state.pictures.get(f));
+            if let (Some(file), None) = (file, picture) {
+                missing.push(file.to_string());
+            }
+            if let (Some(picture), false) = (picture, tile.has_cover) {
+                tile.has_cover = true;
+                tile.cover = picture.clone();
+                tiles.set_row_data(i, tile);
+            }
+        }
+        missing.truncate(PICTURES_ON_SCREEN);
+        if read_missing && !missing.is_empty() {
+            let _ = self.reader.send(missing);
+        }
+    }
+
+    /// Looks on the internet for the covers missing on screen.
+    fn find_covers(&self) {
+        let state = self.state.borrow();
+        let today = Local::now().date_naive();
+        let mut books = Vec::new();
+        if self.ui.get_covers() {
+            let on_screen = self.ui.get_tiles();
+            let wanted = on_screen.iter().filter_map(|t| state.library.get(t.id.into()));
+            books.extend(
+                wanted
+                    .filter(|b| state.library.needs_cover(b, today))
+                    .map(|b| Wanted { title: b.title.clone(), author: b.author.clone() }),
+            );
+        }
+        // An empty job is sent too: it stops the one in progress.
+        let budget = covers::DAILY_LIMIT.saturating_sub(looked_up_today(&state.library));
+        let _ = self.finder.send(Job { books, budget });
+    }
+
+    fn cover_found(&self, title: &str, author: &str, file: &str) {
+        {
+            let library = &mut self.state.borrow_mut().library;
+            let today = Local::now().date_naive();
+            let file = (!file.is_empty()).then(|| file.to_string());
+            // If this cannot be saved, it is only looked up again another day.
+            let _ = library.set_found_cover(title, author, file, today);
+            let count = looked_up_today(library) + 1;
+            let _ = library.set_setting("lookups", &format!("{today} {count}"));
+        }
+        self.show_covers(true);
+    }
+
+    fn cover_loaded(&self, file: &str, picture: slint::Image) {
+        {
+            let state = &mut *self.state.borrow_mut();
+            if state.pictures.len() >= PICTURES {
+                // The tiles on screen keep theirs.
+                state.pictures.clear();
+            }
+            state.pictures.insert(file.into(), picture);
+        }
+        if self.ui.get_tab() != 0 {
+            self.show_covers(false);
+        }
+        self.show_editor_cover();
+    }
+
+    fn show_editor_cover(&self) {
+        let state = self.state.borrow();
+        let ui = &self.ui;
+        let book = Book { cover: state.editor_cover.clone(), ..self.editor_text() };
+        let file = state.library.cover_file(&book);
+        let picture = file.and_then(|f| state.pictures.get(f));
+        if let (Some(file), None) = (file, picture) {
+            let _ = self.reader.send(vec![file.to_string()]);
+        }
+        ui.set_editor_has_cover(picture.is_some());
+        ui.set_editor_cover(picture.cloned().unwrap_or_default());
+        ui.set_editor_cover_chosen(book.cover.is_some());
+        ui.set_editor_hue(hue(&book.title));
+    }
+
+    fn set_editor_cover(&self, cover: Option<String>) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.editor_cover = cover;
+            state.editor_cover_changed = true;
+        }
+        self.show_editor_cover();
+    }
+
+    fn choose_image(self: &Rc<Self>) {
+        let app = self.clone();
+        let dialog = rfd::AsyncFileDialog::new()
+            .add_filter(self.lang().get("image_files"), &["jpg", "jpeg", "png", "webp", "bmp", "gif"])
+            .set_parent(&self.ui.window().window_handle())
+            .pick_file();
+        let _ = slint::spawn_local(async move {
+            if let Some(file) = dialog.await {
+                app.import_image(file.path().to_path_buf());
+            }
+        });
+    }
+
+    /// Large photos take a moment to read, so this has a thread of its own.
+    pub fn import_image(&self, source: PathBuf) {
+        let (dir, weak) = (self.state.borrow().storage.covers(), self.ui.as_weak());
+        std::thread::spawn(move || {
+            let file = SharedString::from(covers::import(&dir, &source).unwrap_or_default());
+            let _ = weak.upgrade_in_event_loop(move |ui| ui.invoke_cover_imported(file));
+        });
+    }
+
+    fn cover_imported(&self, file: &str) {
+        if file.is_empty() {
+            self.ui.set_message(self.lang().get("cover_error").into());
+        } else if self.ui.get_editor_open() {
+            self.set_editor_cover(Some(file.into()));
         }
     }
 
@@ -340,21 +513,31 @@ impl App {
         ui.set_editor_author(book.author.as_str().into());
         ui.set_editor_year(book.year.to_string().into());
         ui.set_editor_digital(book.format == Format::Digital);
+        {
+            let mut state = self.state.borrow_mut();
+            state.editor_cover = book.cover.clone();
+            state.editor_cover_changed = false;
+        }
         self.editor_changed();
         ui.set_editor_open(true);
     }
 
-    fn editor_book(&self) -> Book {
+    /// The book as written in the editor, without its cover.
+    fn editor_text(&self) -> Book {
         let ui = &self.ui;
         let format = if ui.get_editor_digital() { Format::Digital } else { Format::Physical };
         let year = ui.get_editor_year().trim().parse().unwrap_or(0);
         let id = ui.get_editor_id().into();
-        let cover = self.state.borrow().library.get(id).and_then(|b| b.cover.clone());
-        Book { id, cover, ..Book::new(&ui.get_editor_title(), &ui.get_editor_author(), year, format) }
+        Book { id, ..Book::new(&ui.get_editor_title(), &ui.get_editor_author(), year, format) }
+    }
+
+    fn editor_book(&self) -> Book {
+        Book { cover: self.state.borrow().editor_cover.clone(), ..self.editor_text() }
     }
 
     /// While typing: clears old warnings and tells about earlier readings.
     fn editor_changed(&self) {
+        self.show_editor_cover();
         let book = self.editor_book();
         let state = self.state.borrow();
         let years = if book.id == 0 { state.library.other_years(&book) } else { vec![] };
@@ -393,8 +576,12 @@ impl App {
             return ui.set_editor_error(lang.fill("warn_duplicate", &[("year", &year)]).into());
         }
         let result = {
-            let library = &mut self.state.borrow_mut().library;
-            if book.id == 0 { library.add(&book).map(|_| ()) } else { library.update(&book) }
+            let state = &mut *self.state.borrow_mut();
+            let library = &mut state.library;
+            let saved = if book.id == 0 { library.add(&book).map(|_| ()) } else { library.update(&book) };
+            // A cover belongs to the book, so all its readings share it.
+            let cover = book.cover.as_deref();
+            saved.and_then(|()| if state.editor_cover_changed { library.choose_cover(&book, cover) } else { Ok(()) })
         };
         if result.is_err() {
             // The editor stays open, so nothing typed is lost.
@@ -623,17 +810,29 @@ fn book_row(g: &Group, lang: Lang) -> BookRow {
     }
 }
 
+/// How many books were looked up today, saved as "2026-12-21 14".
+fn looked_up_today(library: &Library) -> usize {
+    let saved = library.setting("lookups").unwrap_or_default();
+    let today = Local::now().date_naive().to_string();
+    saved.split_once(' ').filter(|(day, _)| *day == today).and_then(|(_, n)| n.parse().ok()).unwrap_or(0)
+}
+
+/// The colour of a drawn cover: always the same for the same title.
+fn hue(title: &str) -> f32 {
+    // FNV-1a hash.
+    let hash = key(title).bytes().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    (hash % 360) as f32
+}
+
 fn tile(book: &Book, note: String, lang: Lang) -> Tile {
-    // The same title always gets the same colour (FNV-1a hash).
-    let hash = key(&book.title)
-        .bytes()
-        .fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
     Tile {
         id: book.id as i32,
         title: book.title.as_str().into(),
         author: author_or_unknown(&book.author, lang),
         note: note.into(),
-        hue: (hash % 360) as f32,
+        hue: hue(&book.title),
+        cover: slint::Image::default(),
+        has_cover: false,
     }
 }
 

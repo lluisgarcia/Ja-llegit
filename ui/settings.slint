@@ -64,6 +64,7 @@ export component SettingsDialog inherits Dialog {
     in property <[Language]> languages;
     in property <string> language;
     in property <bool> can-export;
+    in property <bool> covers;
     callback choose(string, string);
     callback import();
     callback export();
@@ -118,6 +119,15 @@ export component SettingsDialog inherits Dialog {
         }
     }
 
+    Heading { text: Tr.covers; }
+    HorizontalLayout {
+        spacing: Theme.px(8);
+        alignment: start;
+        Btn { text: Tr.covers_on; primary: root.covers; clicked => { root.choose("covers", "on"); } }
+        Btn { text: Tr.covers_off; primary: !root.covers; clicked => { root.choose("covers", "off"); } }
+    }
+    Label { text: Tr.covers_help; font-size: Theme.px(13); color: Theme.soft-text; wrap: word-wrap; }
+
     Heading { text: Tr.excel; }
     HorizontalLayout {
         spacing: Theme.px(8);
@@ -143,6 +153,11 @@ export component AboutDialog inherits Dialog {
     Label { text: Tr.app_name; font-size: Theme.px(26); font-weight: 700; horizontal-alignment: center; }
     Label { text: root.version; color: Theme.soft-text; horizontal-alignment: center; }
     Label { text: Tr.about_text; wrap: word-wrap; horizontal-alignment: center; }
+    Label { text: Tr.covers_credit; wrap: word-wrap; horizontal-alignment: center; }
+    HorizontalLayout {
+        alignment: center;
+        Btn { text: "openlibrary.org"; clicked => { Platform.open-url("https://openlibrary.org"); } }
+    }
     // Required by the Slint Royalty-free licence. Do not remove.
     AboutSlint { }
     HorizontalLayout {

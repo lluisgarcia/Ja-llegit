@@ -3,7 +3,7 @@ import { Tr } from "tr.slint";
 import { Theme } from "theme.slint";
 import { Label, Btn, Field, Dialog } from "parts.slint";
 import { SettingsDialog, AboutDialog, Language } from "settings.slint";
-import { Browse, GroupItem, Tile } from "browse.slint";
+import { GeneratedCover, Browse, GroupItem, Tile } from "browse.slint";
 
 export { Tr, Theme }
 
@@ -163,7 +163,19 @@ export component AppWindow inherits Window {
     in-out property <string> editor-note;
     in-out property <string> editor-error;
     in-out property <bool> editor-duplicate;
+    in property <image> editor-cover;
+    in property <bool> editor-has-cover;
+    in property <bool> editor-cover-chosen;  // By the user, image or drawn.
+    in property <float> editor-hue;
+    callback editor-choose-image();
+    callback editor-set-cover(/* drawn */ bool);
     callback editor-changed();
+
+    // From the threads that find and read covers
+    in property <bool> covers;
+    callback cover-found(/* title */ string, /* author */ string, /* file or "" */ string);
+    callback cover-loaded(/* file */ string, image);
+    callback cover-imported(/* file or "" */ string);
     callback editor-step-year(int);
     callback editor-save(/* even if duplicate */ bool);
     callback ask-delete();
@@ -327,6 +339,7 @@ export component AppWindow inherits Window {
     if root.settings-open: SettingsDialog {
         languages: root.languages;
         language: root.language;
+        covers: root.covers;
         can-export: !root.library-empty;
         dismissed => { root.settings-open = false; }
         choose(name, value) => { root.setting-chosen(name, value); }
@@ -357,50 +370,78 @@ export component AppWindow inherits Window {
     }
 
     if root.editor-open && !root.delete-open: Dialog {
+        panel-width: Theme.px(690);
         dismissed => { root.editor-open = false; }
         init => { title-field.focus(); }
         Label { text: root.editor-id == 0 ? Tr.add_book : Tr.edit_book; font-size: Theme.px(22); font-weight: 700; }
-        Label { text: Tr.title; }
-        title-field := Field {
-            text <=> root.editor-title;
-            label: Tr.title;
-            edited => { root.editor-changed(); }
-            accepted => { root.editor-save(false); }
-        }
-        Label { text: Tr.author; }
-        Field {
-            text <=> root.editor-author;
-            label: Tr.author;
-            edited => { root.editor-changed(); }
-            accepted => { root.editor-save(false); }
-        }
         HorizontalLayout {
             spacing: Theme.px(24);
             VerticalLayout {
+                width: Theme.px(170);
                 spacing: Theme.px(8);
-                Label { text: Tr.year_read; }
-                HorizontalLayout {
-                    spacing: Theme.px(6);
-                    Btn { text: "−"; clicked => { root.editor-step-year(-1); } }
-                    Field {
-                        width: Theme.px(84);
-                        height: Theme.px(40);
-                        text <=> root.editor-year;
-                        label: Tr.year_read;
-                        input-type: number;
-                        edited => { root.editor-changed(); }
-                        accepted => { root.editor-save(false); }
+                alignment: start;
+                Rectangle {
+                    height: Theme.px(238);
+                    border-radius: Theme.px(6);
+                    clip: true;
+                    GeneratedCover { title: root.editor-title; author: root.editor-author; hue: root.editor-hue; }
+                    if root.editor-has-cover: Image {
+                        source: root.editor-cover;
+                        width: 100%;
+                        height: 100%;
+                        image-fit: cover;
                     }
-                    Btn { text: "+"; clicked => { root.editor-step-year(1); } }
                 }
+                Btn { text: Tr.cover_choose; clicked => { root.editor-choose-image(); } }
+                if root.editor-has-cover: Btn { text: Tr.cover_drawn; clicked => { root.editor-set-cover(true); } }
+                if root.editor-cover-chosen: Btn { text: Tr.cover_automatic; clicked => { root.editor-set-cover(false); } }
             }
             VerticalLayout {
-                spacing: Theme.px(8);
-                Label { text: Tr.format; }
+                spacing: Theme.px(12);
+                alignment: start;
+                Label { text: Tr.title; }
+                title-field := Field {
+                    text <=> root.editor-title;
+                    label: Tr.title;
+                    edited => { root.editor-changed(); }
+                    accepted => { root.editor-save(false); }
+                }
+                Label { text: Tr.author; }
+                Field {
+                    text <=> root.editor-author;
+                    label: Tr.author;
+                    edited => { root.editor-changed(); }
+                    accepted => { root.editor-save(false); }
+                }
                 HorizontalLayout {
-                    spacing: Theme.px(6);
-                    Btn { text: Tr.physical; primary: !root.editor-digital; clicked => { root.editor-digital = false; } }
-                    Btn { text: Tr.digital; primary: root.editor-digital; clicked => { root.editor-digital = true; } }
+                    spacing: Theme.px(24);
+                    VerticalLayout {
+                        spacing: Theme.px(8);
+                        Label { text: Tr.year_read; }
+                        HorizontalLayout {
+                            spacing: Theme.px(6);
+                            Btn { text: "−"; clicked => { root.editor-step-year(-1); } }
+                            Field {
+                                width: Theme.px(84);
+                                height: Theme.px(40);
+                                text <=> root.editor-year;
+                                label: Tr.year_read;
+                                input-type: number;
+                                edited => { root.editor-changed(); }
+                                accepted => { root.editor-save(false); }
+                            }
+                            Btn { text: "+"; clicked => { root.editor-step-year(1); } }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: Theme.px(8);
+                        Label { text: Tr.format; }
+                        HorizontalLayout {
+                            spacing: Theme.px(6);
+                            Btn { text: Tr.physical; primary: !root.editor-digital; clicked => { root.editor-digital = false; } }
+                            Btn { text: Tr.digital; primary: root.editor-digital; clicked => { root.editor-digital = true; } }
+                        }
+                    }
                 }
             }
         }

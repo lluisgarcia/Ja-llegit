@@ -80,6 +80,10 @@ impl Storage {
         self.dir.join("library.db")
     }
 
+    pub fn covers(&self) -> PathBuf {
+        self.dir.join("covers")
+    }
+
     fn backups(&self) -> PathBuf {
         self.dir.join("backups")
     }

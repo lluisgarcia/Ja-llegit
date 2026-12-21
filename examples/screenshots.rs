@@ -3,10 +3,11 @@
 //!
 //!     cargo run --example screenshots
 //!     cargo run --example screenshots -- many     (3,000 books, with times)
+//!     cargo run --example screenshots -- online   (real covers, needs internet)
 
 use ja_llegit::{app::App, i18n::Lang, library::{Book, Format}, storage};
 use slint::{
-    ComponentHandle, LogicalPosition, SharedString, Timer, TimerMode,
+    ComponentHandle, LogicalPosition, Model, SharedString, Timer, TimerMode,
     platform::{Key, PointerEventButton, WindowEvent},
 };
 use std::{cell::RefCell, collections::VecDeque, fs, path::Path, rc::Rc, time::{Duration, Instant}};
@@ -42,11 +43,36 @@ fn main() {
         };
         started.library.add_many(&(0..3000).map(book).collect::<Vec<_>>()).unwrap();
     }
+    // Never the internet here: invented pictures for some invented books.
+    started.library.set_setting("covers", "off").unwrap();
+    fs::create_dir_all(dir.join("covers")).unwrap();
+    let day = "2026-12-01".parse().unwrap();
+    for i in 0..60 {
+        let picture = image::RgbImage::from_fn(400, 600, |x, y| {
+            let ring = ((x as f32 - 200.0).hypot(y as f32 - 260.0) / 24.0) as u32 % 2 == 0;
+            let base = [(i * 47 % 200) as u8, (i * 91 % 180) as u8, 120];
+            image::Rgb(if ring { base } else { base.map(|c| c + 40) })
+        });
+        picture.save(dir.join(format!("covers/openlibrary-{i}.jpg"))).unwrap();
+        let (title, author) = if many {
+            // All the books of 1996.
+            let n = 20 + i * 50;
+            (format!("Història número {n}"), format!("Autora Inventada {:03}", n * 7 % 900))
+        } else if let Some((title, author, ..)) = BOOKS.get(i as usize).filter(|_| i % 2 == 0) {
+            (title.to_string(), author.to_string())
+        } else {
+            continue;
+        };
+        started.library.set_found_cover(&title, &author, Some(format!("openlibrary-{i}.jpg")), day).unwrap();
+    }
     let app = App::new(started, Lang::new("en")).unwrap();
     make_excel(&dir.join("list.xlsx"));
 
     if many {
         return measure(app);
+    }
+    if std::env::args().any(|a| a == "online") {
+        return online(app);
     }
 
     let mut steps: VecDeque<Step> = VecDeque::new();
@@ -181,6 +207,26 @@ fn main() {
     step(Box::new(|a| shot(a, "23-largest-settings")));
     step(Box::new(|a| {
         a.ui.set_settings_open(false);
+        a.ui.invoke_setting_chosen("scale".into(), "1".into());
+        a.ui.set_tab(1);
+        a.ui.invoke_tab_changed();
+        a.ui.invoke_group_selected(1);
+        a.ui.invoke_tile_opened(0);
+        a.import_image("target/demo/covers/openlibrary-33.jpg".into());
+    }));
+    step(Box::new(|_| {}));
+    step(Box::new(|_| {}));
+    step(Box::new(|a| {
+        assert!(a.ui.get_editor_cover_chosen(), "the chosen image is in the editor");
+        shot(a, "25-choose-cover");
+        a.ui.invoke_editor_save(false);
+        assert!(!a.ui.get_editor_open());
+        a.ui.set_toast("".into());
+    }));
+    step(Box::new(|_| {}));
+    step(Box::new(|a| {
+        assert!(a.ui.get_tiles().iter().any(|t| t.has_cover), "the chosen image is on its tile");
+        shot(a, "26-covers");
         a.ui.set_about_open(true);
     }));
     step(Box::new(|a| shot(a, "24-about")));
@@ -248,6 +294,32 @@ fn make_excel(path: &Path) {
     file.save(path).unwrap();
 }
 
+/// The only use of the internet: the covers of three real classics.
+fn online(app: Rc<App>) {
+    for (title, author) in [
+        ("La plaça del Diamant", "Mercè Rodoreda"),
+        ("Orgullo y prejuicio", "Jane Austen"),
+        ("Un llibre que no existeix de debò", "Pol Riudor"),
+    ] {
+        app.ui.invoke_add_book();
+        app.ui.set_editor_title(title.into());
+        app.ui.set_editor_author(author.into());
+        app.ui.invoke_editor_save(false);
+    }
+    app.ui.set_toast("".into());
+    app.ui.invoke_setting_chosen("covers".into(), "on".into());
+    app.ui.set_tab(1);
+    app.ui.invoke_tab_changed();
+    let runner = app.clone();
+    Timer::single_shot(Duration::from_secs(25), move || {
+        shot(&runner, "30-online");
+        let found = runner.ui.get_tiles().iter().filter(|t| t.has_cover).count();
+        println!("{found} covers found");
+        slint::quit_event_loop().unwrap();
+    });
+    app.ui.run().unwrap();
+}
+
 /// Times each view with 3,000 books: the work of the app plus a full redraw.
 fn measure(app: Rc<App>) {
     let runner = app.clone();
@@ -267,7 +339,8 @@ fn measure(app: Rc<App>) {
             a.ui.invoke_tab_changed();
         };
         time("open By year", &|| tab(1));
-        time("choose a year", &|| a.ui.invoke_group_selected(20));
+        // 1996 has 60 books, all with covers to read from disk. The last year is 2025.
+        time("choose a year with 60 covers", &|| a.ui.invoke_group_selected(29));
         time("open By author", &|| tab(2));
         time("choose an author", &|| a.ui.invoke_group_selected(450));
         shot(a, "16-many");

@@ -3,11 +3,11 @@ import { Theme } from "theme.slint";
 import { Label } from "parts.slint";
 
 export struct GroupItem { name: string, count: string }
-export struct Tile { id: int, title: string, author: string, note: string, hue: float }
+export struct Tile { id: int, title: string, author: string, note: string, hue: float, cover: image, has-cover: bool }
 
 // The cover shown when a book has no picture: its title and author on a
 // colour of its own.
-component GeneratedCover inherits Rectangle {
+export component GeneratedCover inherits Rectangle {
     in property <string> title;
     in property <string> author;
     in property <float> hue;
@@ -72,6 +72,12 @@ component BookTile inherits Rectangle {
             border-radius: Theme.px(6);
             clip: true;
             GeneratedCover { title: root.tile.title; author: root.tile.author; hue: root.tile.hue; }
+            if root.tile.has-cover: Image {
+                source: root.tile.cover;
+                width: 100%;
+                height: 100%;
+                image-fit: cover;
+            }
             Rectangle {
                 border-radius: parent.border-radius;
                 border-width: scope.has-focus ? 3px : 0px;

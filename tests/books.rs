@@ -2,13 +2,19 @@
 
 use chrono::NaiveDate;
 use ja_llegit::{
+    covers::{self, FetchError, Job, Wanted},
     i18n::{LANGUAGES, Lang},
     library::{Book, Format, Library},
     storage::{self, StartError},
     text::{key, search_key},
     xlsx::{self, Cell, Mapping, Outcome, Sheet},
 };
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::mpsc::{Receiver, channel},
+    time::Duration,
+};
 
 const PAPER: Format = Format::Physical;
 
@@ -346,6 +352,194 @@ fn export_and_import_give_the_same_list() {
     // Importing the same file twice adds nothing.
     let again = sheet.analyse(&sheet.guess(), &copy, 2026);
     assert!(again.iter().all(|line| line.outcome == Outcome::Duplicate));
+}
+
+// ----- Covers -----
+
+fn wanted(title: &str, author: &str) -> Wanted {
+    Wanted { title: title.into(), author: author.into() }
+}
+
+fn picture() -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(900, 1200, image::Rgb([200, 60, 90]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
+}
+
+type Report = (String, Option<String>);
+
+/// Runs a job against invented answers; gives the reports and the addresses asked.
+fn find(
+    name: &str,
+    books: Vec<Wanted>,
+    budget: usize,
+    answer: impl Fn(&str) -> Result<Vec<u8>, FetchError> + Send + 'static,
+) -> (Vec<Report>, Vec<String>) {
+    let (asked, addresses) = channel();
+    let (report, reports): (_, Receiver<Report>) = channel();
+    let fetch = Box::new(move |url: &str| {
+        asked.send(url.to_string()).unwrap();
+        answer(url)
+    });
+    let jobs = covers::start(folder(name), fetch, Duration::ZERO, move |w, file| {
+        report.send((w.title.clone(), file)).unwrap();
+    });
+    jobs.send(Job { books, budget }).unwrap();
+    // The thread ends, and closes both channels, when there are no more jobs.
+    drop(jobs);
+    (reports.iter().collect(), addresses.iter().collect())
+}
+
+fn doc(title: &str, author: &str, cover: i64) -> String {
+    format!(r#"{{"title":"{title}","author_name":["{author}"],"cover_i":{cover}}}"#)
+}
+
+fn docs(list: &[String]) -> Result<Vec<u8>, FetchError> {
+    Ok(format!(r#"{{"docs":[{}]}}"#, list.join(",")).into_bytes())
+}
+
+#[test]
+fn the_best_cover_is_chosen() {
+    let answers = |list: &[String]| covers::read_answer(&docs(list).unwrap());
+    let list = answers(&[
+        doc("El cami de sal", "Someone Else", 1),
+        doc("The Salt Road", "Angela Puigverd", 2),
+        doc("El Camí de Sal", "Àngela Puigverd i Roca", 3),
+        r#"{"title":"El camí de sal","author_name":["Àngela Puigverd"]}"#.into(),
+    ]);
+    assert_eq!(covers::best(&list, "el cami de sal", "angela puigverd"), Some(3));
+    // A translation is better than nothing, but only by the same author.
+    assert_eq!(covers::best(&list, "der salzweg", "angela puigverd"), Some(2));
+    assert_eq!(covers::best(&list, "el cami de sal", "pol riudor"), None);
+    // Without author, only the same title is good enough.
+    assert_eq!(covers::best(&list, "el cami de sal", ""), Some(1));
+    assert_eq!(covers::best(&list, "un altre", ""), None);
+    assert!(covers::read_answer(b"<html>busy</html>").is_empty());
+}
+
+#[test]
+fn covers_are_found_saved_small_and_not_asked_twice() {
+    let books = vec![
+        wanted("El camí de sal", "Àngela Puigverd"),
+        wanted("Zones d'ombra", "Àngela Puigverd"),
+        wanted("Nit de fars", "Pol Riudor"),
+        wanted("Nit de fars", "Pol Riudor"),
+    ];
+    let (reports, asked) = find("covers-found", books, 100, |url| {
+        if url.contains("covers.openlibrary.org") {
+            Ok(picture())
+        } else if url.contains("riudor") {
+            docs(&[])
+        } else {
+            docs(&[doc("El cami de sal", "Àngela Puigverd", 7), doc("Zones d’ombra", "Àngela Puigverd", 8)])
+        }
+    });
+    let cover = |n: i32| Some(format!("openlibrary-{n}.jpg"));
+    assert_eq!(
+        reports,
+        [("El camí de sal".into(), cover(7)), ("Zones d'ombra".into(), cover(8)), ("Nit de fars".into(), None)]
+    );
+    // One search for both books of the same author, and two pictures; then one
+    // search for the repeated book.
+    assert_eq!(asked.len(), 4, "{asked:#?}");
+    assert!(asked[0].contains("q=author:(angela+puigverd)&"), "{}", asked[0]);
+    assert!(asked[3].contains("q=title:(nit+de+fars)+AND+author:(pol+riudor)&"), "{}", asked[3]);
+    let saved = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("covers-found/openlibrary-7.jpg");
+    assert_eq!(image::image_dimensions(saved).unwrap(), (400, 533));
+}
+
+#[test]
+fn cover_search_stops_when_offline_refused_or_over_the_limit() {
+    for error in [FetchError::Offline, FetchError::Refused] {
+        let books = (0..5).map(|i| wanted(&format!("Llibre {i}"), "")).collect();
+        let (reports, asked) = find("covers-stop", books, 100, move |_| Err(error));
+        // Nothing is reported, so the books are tried again another time.
+        assert_eq!((reports.len(), asked.len()), (0, 1));
+    }
+    let books = (0..5).map(|i| wanted(&format!("Llibre {i}"), "")).collect();
+    let (reports, _) = find("covers-limit", books, 2, |_| docs(&[]));
+    assert_eq!(reports.len(), 2);
+}
+
+#[test]
+fn covers_are_remembered_and_shared_by_all_readings() {
+    let dir = folder("covers-kept");
+    let path = dir.join("library.db");
+    let day = |s: &str| s.parse::<NaiveDate>().unwrap();
+    let mut l = Library::open(&path).unwrap();
+    let id = l.add(&book("El camí de sal", "Àngela Puigverd", 2019)).unwrap();
+    let first = l.get(id).unwrap().clone();
+    assert!(l.needs_cover(&first, day("2026-01-01")));
+
+    l.set_found_cover("El camí de sal", "Àngela Puigverd", None, day("2026-01-01")).unwrap();
+    assert!(!l.needs_cover(&first, day("2026-02-01")), "not asked again soon");
+    assert!(l.needs_cover(&first, day("2026-04-01")), "but tried again later");
+
+    l.set_found_cover("El camí de sal", "Àngela Puigverd", Some("a.jpg".into()), day("2026-04-01")).unwrap();
+    drop(l);
+    let mut l = Library::open(&path).unwrap();
+    assert_eq!(l.cover_file(&first), Some("a.jpg"));
+    assert!(!l.needs_cover(&first, day("2030-01-01")));
+
+    // An image chosen by the user wins, also for readings added later.
+    l.choose_cover(&first, Some("mine.jpg")).unwrap();
+    let id = l.add(&book("EL CAMI DE SAL", "angela puigverd", 2024)).unwrap();
+    assert_eq!(l.cover_file(l.get(id).unwrap()), Some("mine.jpg"));
+    // "" is the drawn cover; `None` goes back to the one found.
+    l.choose_cover(&first, Some("")).unwrap();
+    assert_eq!(l.cover_file(l.get(id).unwrap()), None);
+    assert!(!l.needs_cover(l.get(id).unwrap(), day("2030-01-01")));
+    l.choose_cover(&first, None).unwrap();
+    assert_eq!(l.cover_file(l.get(id).unwrap()), Some("a.jpg"));
+}
+
+#[test]
+fn list_from_the_first_version_is_upgraded() {
+    let path = folder("upgrade").join("library.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE books (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, author TEXT NOT NULL,
+             year INTEGER NOT NULL, format TEXT NOT NULL CHECK (format IN ('physical', 'digital')), cover TEXT);
+         CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+         INSERT INTO books (title, author, year, format) VALUES ('Nit de fars', 'Pol Riudor', 2022, 'digital');
+         PRAGMA user_version = 1;",
+    )
+    .unwrap();
+    drop(db);
+    let mut l = Library::open(&path).unwrap();
+    assert_eq!(l.len(), 1);
+    l.set_found_cover("Nit de fars", "Pol Riudor", None, NaiveDate::default()).unwrap();
+}
+
+#[test]
+fn a_chosen_file_that_is_no_image_is_refused() {
+    let dir = folder("choose");
+    fs::write(dir.join("notes.jpg"), "not an image").unwrap();
+    assert!(covers::import(&dir.join("covers"), &dir.join("notes.jpg")).is_err());
+    fs::write(dir.join("photo.png"), picture()).unwrap();
+    let name = covers::import(&dir.join("covers"), &dir.join("photo.png")).unwrap();
+    assert!(dir.join("covers").join(name).exists());
+    assert!(dir.join("photo.png").exists());
+}
+
+/// Asks the real Open Library; run by hand: `cargo test real_open -- --ignored`
+#[test]
+#[ignore = "needs internet"]
+fn real_open_library() {
+    let dir = folder("covers-real");
+    let (report, reports) = channel();
+    let jobs = covers::start(dir.clone(), covers::internet(), covers::PAUSE, move |w, file| {
+        report.send((w.title.clone(), file)).unwrap();
+    });
+    let books = vec![wanted("La plaça del Diamant", "Mercè Rodoreda"), wanted("Orgullo y prejuicio", "Jane Austen")];
+    jobs.send(Job { books, budget: 5 }).unwrap();
+    drop(jobs);
+    let found: Vec<(String, Option<String>)> = reports.iter().collect();
+    println!("{found:?}");
+    assert_eq!(found.len(), 2);
+    assert!(found.iter().all(|(_, file)| dir.join(file.as_ref().unwrap()).exists()));
 }
 
 // ----- Safety -----

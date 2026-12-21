@@ -4,6 +4,7 @@
 //!     cargo run --example screenshots
 //!     cargo run --example screenshots -- many     (3,000 books, with times)
 //!     cargo run --example screenshots -- online   (real covers, needs internet)
+//!     cargo run --example screenshots -- gallery  (pictures for GitHub, in `docs/`)
 
 use ja_llegit::{app::App, library::{Book, Format}, storage};
 use slint::{
@@ -32,6 +33,7 @@ fn main() {
         std::process::exit(101);
     }));
     let many = std::env::args().any(|a| a == "many");
+    let drawn_only = std::env::args().any(|a| a == "gallery");
     let dir = Path::new(if many { "target/demo-many" } else { "target/demo" });
     let _ = fs::remove_dir_all(dir);
     fs::create_dir_all("screenshots").unwrap();
@@ -47,7 +49,7 @@ fn main() {
     started.library.set_setting("covers", "off").unwrap();
     fs::create_dir_all(dir.join("covers")).unwrap();
     let day = "2026-12-01".parse().unwrap();
-    for i in 0..60 {
+    for i in 0..if drawn_only { 0 } else { 60 } {
         let picture = image::RgbImage::from_fn(400, 600, |x, y| {
             let ring = ((x as f32 - 200.0).hypot(y as f32 - 260.0) / 24.0) as u32 % 2 == 0;
             let base = [(i * 47 % 200) as u8, (i * 91 % 180) as u8, 120];
@@ -70,6 +72,9 @@ fn main() {
 
     if many {
         return measure(app);
+    }
+    if drawn_only {
+        return gallery(app);
     }
     if std::env::args().any(|a| a == "online") {
         return online(app);
@@ -249,8 +254,11 @@ fn main() {
 }
 
 fn shot(app: &App, name: &str) {
+    save(app, &format!("screenshots/{name}.png"));
+}
+
+fn save(app: &App, path: &str) {
     let p = app.ui.window().take_snapshot().unwrap();
-    let path = format!("screenshots/{name}.png");
     image::save_buffer(path, p.as_bytes(), p.width(), p.height(), image::ColorType::Rgba8).unwrap();
 }
 
@@ -299,6 +307,77 @@ fn make_excel(path: &Path) {
 }
 
 /// The only use of the internet: the covers of three real classics.
+/// Pictures of the themes for GitHub, with a longer list of invented books.
+fn gallery(app: Rc<App>) {
+    const TITLES: &[(&str, &str, i32, i32)] = &[
+        ("The Quiet Orchard", "Tamsin Hollowell", 2026, 0),
+        ("Nit de fars", "Pol Riudor", 2026, 2),
+        ("El jardín de los relojes", "Íñigo Valdeón", 2026, 0),
+        ("Paper Lighthouses", "J.R. Merrowby", 2026, 1),
+        ("La sastra del vent", "Àngela Puigverd", 2026, 0),
+        ("Doce cartas de invierno", "Remedios Alcor", 2026, 2),
+        ("A Map of Small Rivers", "Tamsin Hollowell", 2026, 0),
+        ("L'illa dels gats savis", "Pol Riudor", 2026, 0),
+        ("The Lantern Mender", "J.R. Merrowby", 2026, 1),
+        ("El último tranvía azul", "Íñigo Valdeón", 2026, 0),
+        ("El camí de sal", "Àngela Puigverd", 2026, 0),
+        ("El camí de sal", "Àngela Puigverd", 2019, 0),
+        ("La col·lecció d'estius", "Àngela Puigverd", 2025, 0),
+        ("Les hores de la figuera", "Àngela Puigverd", 2024, 1),
+        ("Un mar dins la butxaca", "Àngela Puigverd", 2023, 2),
+        ("Tretze finestres", "Àngela Puigverd", 2022, 0),
+        ("El pont de les orenetes", "Àngela Puigverd", 2021, 0),
+        ("Cartas a una isla", "Remedios Alcor", 2025, 0),
+        ("Las nubes del panadero", "Remedios Alcor", 2024, 0),
+        ("Moonlight for Beginners", "Odette Farrow", 2025, 1),
+        ("The Clockwork Heron", "Odette Farrow", 2023, 0),
+        ("Tomorrow's Marmalade", "Wilf Pennyquick", 2022, 0),
+        ("El faro que cantaba", "Lucía Montenegro", 2021, 0),
+        ("Vent de llevant", "Pol Riudor", 2020, 2),
+        ("Winter in the Attic", "Wilf Pennyquick", 2018, 0),
+    ];
+    for (title, author, year, format) in TITLES.iter().rev() {
+        app.ui.invoke_add_book();
+        app.ui.set_editor_title((*title).into());
+        app.ui.set_editor_author((*author).into());
+        app.ui.set_editor_year(year.to_string().into());
+        app.ui.set_editor_format(*format);
+        app.ui.invoke_editor_save(false);
+        assert!(!app.ui.get_editor_open(), "{title}");
+    }
+    app.ui.set_toast("".into());
+    // Name, language, theme, light or dark, tab, group, search.
+    let views: Vec<(&str, &str, &str, &str, i32, i32, &str)> = vec![
+        ("garden", "en", "1", "1", 0, 0, ""),
+        ("starlight", "en", "2", "2", 1, 0, ""),
+        ("oak-library", "ca", "3", "1", 2, 0, ""),
+        ("deep-sea", "es", "4", "2", 1, 0, ""),
+        ("search", "en", "0", "1", 0, 0, "cami"),
+        ("not-read-yet", "en", "1", "1", 0, 0, "The Glass Beekeeper"),
+    ];
+    let (runner, step, timer) = (app.clone(), Cell::new(0), Timer::default());
+    timer.start(TimerMode::Repeated, Duration::from_millis(500), move || {
+        let (a, n) = (&runner, step.get());
+        step.set(n + 1);
+        let Some((name, language, theme, mode, tab, group, query)) = views.get(n / 2) else {
+            return slint::quit_event_loop().unwrap();
+        };
+        if n % 2 == 1 {
+            return save(a, &format!("docs/{name}.png"));
+        }
+        for (setting, value) in [("language", language), ("theme", theme), ("mode", mode)] {
+            a.ui.invoke_setting_chosen(setting.into(), (*value).into());
+        }
+        a.ui.set_query((*query).into());
+        a.ui.set_tab(*tab);
+        a.ui.invoke_tab_changed();
+        if *tab != 0 {
+            a.ui.invoke_group_selected(*group);
+        }
+    });
+    app.ui.run().unwrap();
+}
+
 fn online(app: Rc<App>) {
     for (title, author) in [
         ("La plaça del Diamant", "Mercè Rodoreda"),

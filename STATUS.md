@@ -23,6 +23,8 @@ window shows that file. No contact email for Open Library (decided by Lluis).
 - `cargo run --example screenshots -- many` times each view with 3,000 books.
 - `cargo run --example screenshots -- online` finds real covers;
   `cargo test real_open -- --ignored` does it without a window.
+- `cargo run --example screenshots -- gallery` makes the pictures of `docs/`
+  (with `SLINT_SCALE_FACTOR=1.5` for a sharper result).
 - `cargo run --example icon` makes `assets/icon.ico` again from `icon.svg`.
 - `cargo build --release` makes `target/release/JaLlegit.exe`.
 - `python tools/release.py` packs the app for GitHub in `release/`;

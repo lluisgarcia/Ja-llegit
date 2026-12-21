@@ -4,7 +4,7 @@
 answers one question: **have I read this book before?** I made it as a gift for
 my mother, who has read more than a thousand.
 
-![The list of books, in Catalan, with the Garden theme](docs/list.png)
+![The list of books, with the Garden theme](docs/garden.png)
 
 ## What it does
 
@@ -19,7 +19,11 @@ my mother, who has read more than a thousand.
 - English, Spanish and Catalan. Light and dark, four illustrated themes and
   larger text. It starts in English; the language is in Settings.
 
-![Books read in one year, in Spanish](docs/by-year.png)
+| By year, Starlight theme | By author, Oak Library theme, in Catalan |
+| --- | --- |
+| ![Covers of the books read in 2026](docs/starlight.png) | ![Covers of the books of one author](docs/oak-library.png) |
+| **By year, Deep Sea theme, in Spanish** | **A book that is not in the list** |
+| ![Covers of the books read in 2026](docs/deep-sea.png) | ![Not read yet: add this book](docs/not-read-yet.png) |
 
 *The books in the pictures are invented.*
 

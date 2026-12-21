@@ -131,6 +131,7 @@ export component AppWindow inherits Window {
     in property <string> version;
     in-out property <bool> settings-open;
     in-out property <bool> about-open;
+    callback show-licences();
     callback setting-chosen(/* name */ string, /* value */ string);
     public function follow-mode() { Theme.follow-mode(); }
 
@@ -352,6 +353,7 @@ export component AppWindow inherits Window {
 
     if root.about-open: AboutDialog {
         version: root.version;
+        licences => { root.show-licences(); }
         dismissed => { root.about-open = false; }
     }
 

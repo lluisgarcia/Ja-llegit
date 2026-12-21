@@ -17,3 +17,8 @@ covers/
 # Local screenshots and logs
 screenshots/
 *.log
+
+# Windows folder settings
+desktop.ini
+Desktop.ini
+Thumbs.db

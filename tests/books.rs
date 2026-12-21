@@ -666,3 +666,17 @@ fn three_thousand_books_search_quickly() {
     // Generous, for slow machines and unoptimised builds.
     assert!(start.elapsed().as_millis() < 500, "{:?}", start.elapsed());
 }
+
+#[test]
+fn starts_in_english_and_keeps_the_chosen_language() {
+    let dir = folder("language");
+    assert_eq!(storage::language(&dir).code, "en", "before the first start");
+    let started = storage::start(&dir).unwrap();
+    assert_eq!(storage::language(&dir).code, "en", "a new list");
+    started.library.set_setting("language", "ca").unwrap();
+    assert_eq!(storage::language(&dir).code, "ca", "while the app is open");
+    drop(started);
+    let started = storage::start(&dir).unwrap();
+    assert_eq!(started.library.setting("language").as_deref(), Some("ca"));
+    assert_eq!(storage::language(&dir).code, "ca", "after opening it again");
+}

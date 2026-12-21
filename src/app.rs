@@ -65,13 +65,13 @@ pub struct App {
 
 /// Starts the app and returns when its window is closed.
 pub fn run() {
-    let lang = Lang::of_system();
+    let lang = storage::language(&storage::default_dir());
     close_on_panic(lang);
     let started = match storage::start(&storage::default_dir()) {
         Ok(started) => started,
         Err(e) => return fatal(lang, &start_error(lang, &e)),
     };
-    match App::new(started, lang) {
+    match App::new(started) {
         Ok(app) => {
             if let Err(e) = app.ui.run() {
                 fatal(lang, &e.to_string());
@@ -119,11 +119,11 @@ fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
 }
 
 impl App {
-    pub fn new(started: storage::Started, lang: Lang) -> Result<Rc<Self>, slint::PlatformError> {
+    pub fn new(started: storage::Started) -> Result<Rc<Self>, slint::PlatformError> {
         let storage::Started { storage, library, recovered } = started;
         // Without a backup the app is still useful, so this is not fatal.
         let _ = storage.daily_backup(&library, Local::now().date_naive());
-        let lang = library.setting("language").map_or(lang, |code| Lang::new(&code));
+        let lang = Lang::new(&library.setting("language").unwrap_or_default());
         let ui = AppWindow::new()?;
         i18n::apply(&ui, lang);
         if let Some(backup) = recovered {
@@ -170,6 +170,7 @@ impl App {
         on!(on_search, |app| app.refresh());
         on!(on_tab_changed, |app| app.refresh());
         on!(on_setting_chosen, |app, name, value| app.choose_setting(&name, &value));
+        on!(on_show_licences, |app| app.show_licences());
         on!(on_cover_found, |app, title, author, file| app.cover_found(&title, &author, &file));
         on!(on_cover_loaded, |app, file, picture| app.cover_loaded(&file, picture));
         on!(on_cover_imported, |app, file| app.cover_imported(&file));
@@ -235,6 +236,19 @@ impl App {
         }
         self.show_settings();
         self.refresh();
+    }
+
+    /// The licences travel inside the .exe, and open in Notepad.
+    fn show_licences(&self) {
+        const TEXT: &str =
+            concat!(include_str!("../LICENSE"), "\n\n", include_str!("../THIRD-PARTY-LICENSES.txt"));
+        let state = self.state.borrow();
+        let path = state.storage.dir.join("licences.txt");
+        let shown = std::fs::write(&path, TEXT)
+            .and_then(|_| std::process::Command::new("notepad.exe").arg(&path).spawn());
+        if shown.is_err() {
+            self.ui.set_message(state.lang.get("save_error").into());
+        }
     }
 
     /// Shows the current tab again, after any change.

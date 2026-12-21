@@ -77,6 +77,8 @@ excel = "Llista d'Excel"
 about = "Quant a"
 version = "Versió {n}"
 about_text = "Un petit racó per als llibres que ja has llegit. La llista es queda en aquest ordinador, a la carpeta de l'aplicació."
+about_licence = "Programari lliure amb llicència MIT. © 2026 Lluis Garcia Torcal."
+licences = "Llicències"
 
 import_title = "Importa d'Excel"
 import_help = "Comprova quina columna conté cada dada."

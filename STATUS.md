@@ -8,11 +8,11 @@ Where the work stands, so that it can be resumed at any time.
 - [x] 2. "By year" and "By author" tabs
 - [x] 3. Languages (English, Spanish, Catalan), themes, text size, icon, About
 - [x] 4. Covers: Open Library, generated, chosen by the user
-- [ ] 5. Release build, README, licence
+- [x] 5. Release build, README, licence
 
-Next: finish stage 5. Done: MIT licence, README, `tools/third_party.py` (library
-licences). Left: licence in the About window, version number, final build. No
-contact email for Open Library (decided by Lluis).
+Version 1.0.0 is ready. Next: whatever Lluis finds when importing the real list.
+After changing the dependencies, run `python tools/third_party.py`: the About
+window shows that file. No contact email for Open Library (decided by Lluis).
 
 ## How to run
 
@@ -51,7 +51,8 @@ contact email for Open Library (decided by Lluis).
 - Years go from 1900 to the current one.
 - "By year" counts readings; "By author" counts different books, and a click on
   a book read several times lists its readings.
-- The first language is that of Windows, if the app has it; otherwise English.
+- The app starts in English (decided by Lluis) and then keeps the language
+  chosen in Settings.
   A new language only needs a new file in `lang/`.
 - Import and Export are in Settings, to keep the main screen simple.
 - Covers follow the rules of Open Library: a descriptive User-Agent, only the

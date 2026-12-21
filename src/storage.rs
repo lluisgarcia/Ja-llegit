@@ -1,6 +1,9 @@
 //! The data folder beside the .exe: database, backups, recovery.
 
-use crate::library::{Library, OpenError, SCHEMA_VERSION};
+use crate::{
+    i18n::Lang,
+    library::{Library, OpenError, SCHEMA_VERSION},
+};
 use std::{
     collections::HashSet,
     fs::{self, File, TryLockError},
@@ -40,6 +43,17 @@ pub fn default_dir() -> PathBuf {
     }
     let exe = std::env::current_exe().unwrap_or_default();
     exe.parent().unwrap_or(Path::new(".")).join("data")
+}
+
+/// The language chosen in Settings, or English. It only looks, so that a
+/// problem at the start can also be explained in that language.
+pub fn language(dir: &Path) -> Lang {
+    let read = || -> rusqlite::Result<String> {
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+        let db = rusqlite::Connection::open_with_flags(dir.join("library.db"), flags)?;
+        db.query_row("SELECT value FROM settings WHERE key = 'language'", [], |r| r.get(0))
+    };
+    Lang::new(&read().unwrap_or_default())
 }
 
 pub fn start(dir: &Path) -> Result<Started, StartError> {

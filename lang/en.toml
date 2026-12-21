@@ -77,6 +77,8 @@ excel = "Excel list"
 about = "About"
 version = "Version {n}"
 about_text = "A small home for the books you have already read. Your list stays on this computer, in the folder of the app."
+about_licence = "Free software under the MIT licence. © 2026 Lluis Garcia Torcal."
+licences = "Licences"
 
 import_title = "Import from Excel"
 import_help = "Check which column holds each piece of information."

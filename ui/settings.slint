@@ -147,6 +147,7 @@ export component SettingsDialog inherits Dialog {
 
 export component AboutDialog inherits Dialog {
     in property <string> version;
+    callback licences();
 
     init => { close.focus(); }
     Image { source: @image-url("../assets/icon.svg"); height: Theme.px(88); image-fit: contain; }
@@ -157,6 +158,11 @@ export component AboutDialog inherits Dialog {
     HorizontalLayout {
         alignment: center;
         Btn { text: "openlibrary.org"; clicked => { Platform.open-url("https://openlibrary.org"); } }
+    }
+    Label { text: Tr.about_licence; wrap: word-wrap; horizontal-alignment: center; }
+    HorizontalLayout {
+        alignment: center;
+        Btn { text: Tr.licences; clicked => { root.licences(); } }
     }
     // Required by the Slint Royalty-free licence. Do not remove.
     AboutSlint { }

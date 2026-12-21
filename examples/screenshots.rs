@@ -5,7 +5,7 @@
 //!     cargo run --example screenshots -- many     (3,000 books, with times)
 //!     cargo run --example screenshots -- online   (real covers, needs internet)
 
-use ja_llegit::{app::App, i18n::Lang, library::{Book, Format}, storage};
+use ja_llegit::{app::App, library::{Book, Format}, storage};
 use slint::{
     ComponentHandle, LogicalPosition, Model, SharedString, Timer, TimerMode,
     platform::{Key, PointerEventButton, WindowEvent},
@@ -65,7 +65,7 @@ fn main() {
         };
         started.library.set_found_cover(&title, &author, Some(format!("openlibrary-{i}.jpg")), day).unwrap();
     }
-    let app = App::new(started, Lang::new("en")).unwrap();
+    let app = App::new(started).unwrap();
     make_excel(&dir.join("list.xlsx"));
 
     if many {

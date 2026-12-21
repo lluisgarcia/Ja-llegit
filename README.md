@@ -17,7 +17,7 @@ my mother, who has read more than a thousand.
 - Import a list from Excel (.xlsx), with a preview before anything is saved, and
   export it again.
 - English, Spanish and Catalan. Light and dark, four illustrated themes and
-  larger text.
+  larger text. It starts in English; the language is in Settings.
 
 ![Books read in one year, in Spanish](docs/by-year.png)
 

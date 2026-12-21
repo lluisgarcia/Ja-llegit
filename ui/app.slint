@@ -2,6 +2,7 @@ import { ListView, ComboBox, CheckBox } from "std-widgets.slint";
 import { Tr } from "tr.slint";
 import { Theme } from "theme.slint";
 import { Label, Btn, Field, Dialog } from "parts.slint";
+import { Browse, GroupItem, Tile } from "browse.slint";
 
 export { Tr, Theme }
 
@@ -112,6 +113,25 @@ export component AppWindow inherits Window {
     background: Theme.background;
     default-font-size: Theme.px(15);
 
+    // 0 = search, 1 = by year, 2 = by author
+    in-out property <int> tab;
+    callback tab-changed();
+    function show-tab(index: int) {
+        root.tab = index;
+        root.tab-changed();
+        if (index == 0) { search-field.focus(); }
+    }
+
+    // By year, by author
+    in property <[GroupItem]> groups;
+    in-out property <int> group-index;
+    in property <string> group-heading;
+    in property <[Tile]> tiles;
+    callback group-selected(int);
+    callback tile-opened(int);
+    in-out property <bool> readings-open;
+    in property <BookRow> readings-book;
+
     // Search
     in-out property <string> query;
     in property <[BookRow]> books;
@@ -169,8 +189,8 @@ export component AppWindow inherits Window {
     callback import-run();
 
     // Nothing is open over the search screen.
-    property <bool> free: !editor-open && !delete-open && !import-open && message == "";
-    changed free => { if (free) { search-field.focus(); } }
+    property <bool> free: !editor-open && !delete-open && !import-open && !readings-open && message == "";
+    changed free => { if (free && tab == 0) { search-field.focus(); } }
     forward-focus: search-field;
 
     VerticalLayout {
@@ -185,53 +205,84 @@ export component AppWindow inherits Window {
         }
         HorizontalLayout {
             spacing: Theme.px(8);
-            search-field := Field {
-                horizontal-stretch: 1;
-                size: 20;
-                text <=> root.query;
-                label: Tr.search_placeholder;
-                placeholder: Tr.search_placeholder;
-                enabled: root.free;
-                edited => { root.search(); }
-            }
-            if root.query != "": VerticalLayout {
-                alignment: center;
-                Btn {
-                    text: Tr.clear;
-                    enabled: root.free;
-                    clicked => { root.query = ""; root.search(); search-field.focus(); }
+            alignment: start;
+            Btn { text: Tr.tab_search; primary: root.tab == 0; enabled: root.free; clicked => { root.show-tab(0); } }
+            Btn { text: Tr.tab_years; primary: root.tab == 1; enabled: root.free; clicked => { root.show-tab(1); } }
+            Btn { text: Tr.tab_authors; primary: root.tab == 2; enabled: root.free; clicked => { root.show-tab(2); } }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            VerticalLayout {
+                visible: root.tab == 0;
+                spacing: Theme.px(12);
+                HorizontalLayout {
+                    spacing: Theme.px(8);
+                    search-field := Field {
+                        horizontal-stretch: 1;
+                        size: 20;
+                        text <=> root.query;
+                        label: Tr.search_placeholder;
+                        placeholder: Tr.search_placeholder;
+                        enabled: root.free && root.tab == 0;
+                        edited => { root.search(); }
+                    }
+                    if root.query != "": VerticalLayout {
+                        alignment: center;
+                        Btn {
+                            text: Tr.clear;
+                            enabled: root.free;
+                            clicked => { root.query = ""; root.search(); search-field.focus(); }
+                        }
+                    }
+                }
+                if root.books.length > 0: Label { text: root.count; color: Theme.soft-text; }
+                if root.books.length > 0: ListView {
+                    vertical-stretch: 1;
+                    for book in root.books: BookCard {
+                        book: book;
+                        enabled: root.free;
+                        edit(id) => { root.edit-book(id); }
+                        read-again(id) => { root.read-again(id); }
+                    }
+                }
+                if root.books.length == 0: VerticalLayout {
+                    vertical-stretch: 1;
+                    alignment: center;
+                    spacing: Theme.px(12);
+                    Label {
+                        text: root.library-empty ? Tr.empty_title : Tr.not_read_yet;
+                        font-size: Theme.px(30);
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+                    Label {
+                        text: root.library-empty ? Tr.empty_hint : Tr.not_read_hint;
+                        color: Theme.soft-text;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Btn { text: "+ " + Tr.add_this_book; primary: true; enabled: root.free; clicked => { root.add-book(); } }
+                    }
                 }
             }
-        }
-        if root.books.length > 0: Label { text: root.count; color: Theme.soft-text; }
-        if root.books.length > 0: ListView {
-            vertical-stretch: 1;
-            for book in root.books: BookCard {
-                book: book;
+            if root.tab != 0 && root.groups.length > 0: Browse {
+                label: root.tab == 1 ? Tr.tab_years : Tr.tab_authors;
+                list-width: root.tab == 1 ? Theme.px(150) : Theme.px(280);
+                items: root.groups;
+                selected <=> root.group-index;
+                tiles: root.tiles;
+                heading: root.group-heading;
                 enabled: root.free;
-                edit(id) => { root.edit-book(id); }
-                read-again(id) => { root.read-again(id); }
+                select(index) => { root.group-selected(index); }
+                open(index) => { root.tile-opened(index); }
             }
-        }
-        if root.books.length == 0: VerticalLayout {
-            vertical-stretch: 1;
-            alignment: center;
-            spacing: Theme.px(12);
-            Label {
-                text: root.library-empty ? Tr.empty_title : Tr.not_read_yet;
-                font-size: Theme.px(30);
-                font-weight: 700;
-                horizontal-alignment: center;
-            }
-            Label {
-                text: root.library-empty ? Tr.empty_hint : Tr.not_read_hint;
-                color: Theme.soft-text;
-                horizontal-alignment: center;
-                wrap: word-wrap;
-            }
-            HorizontalLayout {
+            if root.tab != 0 && root.groups.length == 0: VerticalLayout {
                 alignment: center;
-                Btn { text: "+ " + Tr.add_this_book; primary: true; enabled: root.free; clicked => { root.add-book(); } }
+                spacing: Theme.px(12);
+                Label { text: Tr.empty_title; font-size: Theme.px(30); font-weight: 700; horizontal-alignment: center; }
+                Label { text: Tr.empty_hint; color: Theme.soft-text; horizontal-alignment: center; wrap: word-wrap; }
             }
         }
     }
@@ -252,7 +303,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.editor-open: Dialog {
+    if root.editor-open && !root.delete-open: Dialog {
         dismissed => { root.editor-open = false; }
         init => { title-field.focus(); }
         Label { text: root.editor-id == 0 ? Tr.add_book : Tr.edit_book; font-size: Theme.px(22); font-weight: 700; }
@@ -319,6 +370,29 @@ export component AppWindow inherits Window {
                 text: root.editor-duplicate ? Tr.save_anyway : Tr.save;
                 primary: true;
                 clicked => { root.editor-save(root.editor-duplicate); }
+            }
+        }
+    }
+
+    if root.readings-open: Dialog {
+        dismissed => { root.readings-open = false; }
+        init => { close-readings.focus(); }
+        Label { text: root.readings-book.title; font-size: Theme.px(22); font-weight: 700; wrap: word-wrap; }
+        Label { text: root.readings-book.author; color: Theme.soft-text; }
+        Label { text: root.readings-book.read; color: Theme.accent; font-weight: 600; wrap: word-wrap; }
+        for reading in root.readings-book.readings: Btn {
+            text: reading.label;
+            clicked => { root.readings-open = false; root.edit-book(reading.id); }
+        }
+        HorizontalLayout {
+            spacing: Theme.px(8);
+            padding-top: Theme.px(8);
+            alignment: end;
+            close-readings := Btn { text: Tr.close; clicked => { root.readings-open = false; } }
+            Btn {
+                text: "+ " + Tr.read_again;
+                primary: true;
+                clicked => { root.readings-open = false; root.read-again(root.readings-book.readings[0].id); }
             }
         }
     }

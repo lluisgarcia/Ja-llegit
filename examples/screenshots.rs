@@ -2,13 +2,14 @@
 //! simulated typing and clicks, and saves pictures in `screenshots/`.
 //!
 //!     cargo run --example screenshots
+//!     cargo run --example screenshots -- many     (3,000 books, with times)
 
-use ja_llegit::{app::App, i18n::Lang, storage};
+use ja_llegit::{app::App, i18n::Lang, library::{Book, Format}, storage};
 use slint::{
     ComponentHandle, LogicalPosition, SharedString, Timer, TimerMode,
     platform::{Key, PointerEventButton, WindowEvent},
 };
-use std::{cell::RefCell, collections::VecDeque, fs, path::Path, rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::VecDeque, fs, path::Path, rc::Rc, time::{Duration, Instant}};
 
 type Step = Box<dyn FnOnce(&Rc<App>)>;
 
@@ -24,12 +25,29 @@ const BOOKS: &[(&str, &str, i32, bool)] = &[
 ];
 
 fn main() {
-    let dir = Path::new("target/demo");
+    // A failed check must end the program, not leave its window open.
+    std::panic::set_hook(Box::new(|info| {
+        eprintln!("{info}");
+        std::process::exit(101);
+    }));
+    let many = std::env::args().any(|a| a == "many");
+    let dir = Path::new(if many { "target/demo-many" } else { "target/demo" });
     let _ = fs::remove_dir_all(dir);
     fs::create_dir_all("screenshots").unwrap();
-    let started = storage::start(dir).unwrap();
+    let mut started = storage::start(dir).unwrap();
+    if many {
+        let book = |i: i32| {
+            let author = format!("Autora Inventada {:03}", i * 7 % 900);
+            Book::new(&format!("Història número {i}"), &author, 1976 + i % 50, Format::Physical)
+        };
+        started.library.add_many(&(0..3000).map(book).collect::<Vec<_>>()).unwrap();
+    }
     let app = App::new(started, Lang::new("en")).unwrap();
     make_excel(&dir.join("list.xlsx"));
+
+    if many {
+        return measure(app);
+    }
 
     let mut steps: VecDeque<Step> = VecDeque::new();
     let mut step = |s: Step| steps.push_back(s);
@@ -81,7 +99,7 @@ fn main() {
     step(Box::new(|a| {
         assert_eq!(a.ui.get_query(), "");
         // "2026 · Paper" of the first book.
-        click(a, 765.0, 214.0);
+        click(a, 765.0, 266.0);
     }));
     step(Box::new(|a| {
         assert!(a.ui.get_editor_open(), "a click on a reading opens it");
@@ -107,7 +125,36 @@ fn main() {
         a.export_to(Path::new("target/demo/out.xlsx"));
     }));
     step(Box::new(|a| shot(a, "12-exported")));
-    step(Box::new(|_| slint::quit_event_loop().unwrap()));
+    step(Box::new(|a| {
+        a.ui.set_toast("".into());
+        click(a, 150.0, 92.0);
+    }));
+    step(Box::new(|a| {
+        assert_eq!(a.ui.get_tab(), 1, "a click opens the tab");
+        shot(a, "13-by-year");
+        click(a, 80.0, 180.0);
+    }));
+    step(Box::new(|a| {
+        assert_eq!(a.ui.get_group_index(), 1, "a click chooses a year");
+        press(a, Key::DownArrow);
+        assert_eq!(a.ui.get_group_index(), 2, "the arrows move in the list");
+        click(a, 260.0, 92.0);
+    }));
+    step(Box::new(|a| {
+        assert_eq!(a.ui.get_tab(), 2);
+        shot(a, "14-by-author");
+        // The first author's first book has been read three times.
+        click(a, 390.0, 260.0);
+    }));
+    step(Box::new(|a| {
+        assert!(a.ui.get_readings_open(), "a re-read book shows its readings");
+        shot(a, "15-readings");
+        press(a, Key::Escape);
+    }));
+    step(Box::new(|a| {
+        assert!(!a.ui.get_readings_open());
+        slint::quit_event_loop().unwrap();
+    }));
 
     let steps = RefCell::new(steps);
     let timer = Timer::default();
@@ -169,4 +216,32 @@ fn make_excel(path: &Path) {
         }
     }
     file.save(path).unwrap();
+}
+
+/// Times each view with 3,000 books: the work of the app plus a full redraw.
+fn measure(app: Rc<App>) {
+    let runner = app.clone();
+    Timer::single_shot(Duration::from_millis(800), move || {
+        let a = &runner;
+        let time = |name: &str, action: &dyn Fn()| {
+            let start = Instant::now();
+            action();
+            a.ui.window().take_snapshot().unwrap();
+            println!("{name}: {} ms", start.elapsed().as_millis());
+        };
+        time("redraw only", &|| {});
+        time("search, one letter", &|| typing(a, "h"));
+        time("search, more letters", &|| typing(a, "istoria 29"));
+        let tab = |i| {
+            a.ui.set_tab(i);
+            a.ui.invoke_tab_changed();
+        };
+        time("open By year", &|| tab(1));
+        time("choose a year", &|| a.ui.invoke_group_selected(20));
+        time("open By author", &|| tab(2));
+        time("choose an author", &|| a.ui.invoke_group_selected(450));
+        shot(a, "16-many");
+        slint::quit_event_loop().unwrap();
+    });
+    app.ui.run().unwrap();
 }

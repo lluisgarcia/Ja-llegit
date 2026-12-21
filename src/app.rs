@@ -1,11 +1,12 @@
 //! Connects the user interface with the library.
 
 use crate::{
-    AppWindow, BookRow, ImportRow, Reading,
+    AppWindow, BookRow, GroupItem, ImportRow, Reading, Tile,
     i18n::{self, Lang},
-    library::{Book, Format, Library, MIN_YEAR},
+    library::{Book, Format, Group, Library, MIN_YEAR},
+    library,
     storage::{self, StartError, Storage},
-    text::tidy,
+    text::{key, tidy},
     xlsx::{self, Line, Mapping, Outcome, Problem, Sheet},
 };
 use chrono::{Datelike, Local};
@@ -21,6 +22,9 @@ struct Import {
     lines: Vec<Line>,
 }
 
+const YEARS: i32 = 1;
+const AUTHORS: i32 = 2;
+
 struct State {
     library: Library,
     storage: Storage,
@@ -28,6 +32,9 @@ struct State {
     /// The last deleted book, while "Undo" is on screen.
     deleted: Option<Book>,
     import: Option<Import>,
+    /// What is chosen in the "By year" and "By author" tabs.
+    year: Option<i32>,
+    author: Option<String>,
 }
 
 pub struct App {
@@ -39,6 +46,7 @@ pub struct App {
 /// Starts the app and returns when its window is closed.
 pub fn run() {
     let lang = Lang::new("en");
+    close_on_panic(lang);
     let started = match storage::start(&storage::default_dir()) {
         Ok(started) => started,
         Err(e) => return fatal(lang, &start_error(lang, &e)),
@@ -51,6 +59,17 @@ pub fn run() {
         }
         Err(e) => fatal(lang, &e.to_string()),
     }
+}
+
+/// After an internal error, explains and closes: a frozen window would be
+/// worse. Saved books are safe, because every change is saved at once.
+fn close_on_panic(lang: Lang) {
+    std::panic::set_hook(Box::new(move |info| {
+        let log = storage::default_dir().join("error.log");
+        let _ = std::fs::write(&log, format!("{} {info}\n", Local::now()));
+        fatal(lang, &lang.fill("fatal_crash", &[("path", &log.to_string_lossy())]));
+        std::process::exit(1);
+    }));
 }
 
 /// For problems that stop the app before it has a window.
@@ -89,7 +108,7 @@ impl App {
         if let Some(backup) = recovered {
             ui.set_message(lang.fill("recovered", &[("backup", &backup)]).into());
         }
-        let state = RefCell::new(State { library, storage, lang, deleted: None, import: None });
+        let state = RefCell::new(State { library, storage, lang, deleted: None, import: None, year: None, author: None });
         let app = Rc::new(App { ui, state, toast: Timer::default() });
         app.connect();
         app.refresh();
@@ -110,6 +129,9 @@ impl App {
             }};
         }
         on!(on_search, |app| app.refresh());
+        on!(on_tab_changed, |app| app.refresh());
+        on!(on_group_selected, |app, index| app.select_group(index));
+        on!(on_tile_opened, |app, index| app.open_tile(index));
         on!(on_add_book, |app| app.open_new());
         on!(on_edit_book, |app, id| app.open_editor(id, false));
         on!(on_read_again, |app, id| app.open_editor(id, true));
@@ -131,37 +153,99 @@ impl App {
         self.state.borrow().lang
     }
 
-    /// Runs the search again and shows the result.
+    /// Shows the current tab again, after any change.
     fn refresh(&self) {
+        self.ui.set_library_empty(self.state.borrow().library.is_empty());
+        match self.ui.get_tab() {
+            YEARS => self.show_years(),
+            AUTHORS => self.show_authors(),
+            _ => self.show_search(),
+        }
+    }
+
+    fn show_search(&self) {
         let state = self.state.borrow();
         let lang = state.lang;
         let query = self.ui.get_query();
         let groups = state.library.search(&query);
         let readings: usize = groups.iter().map(|g| g.readings.len()).sum();
-        let rows = groups
-            .iter()
-            .map(|g| {
-                let last = g.latest();
-                let reading = |b: &Book| Reading {
-                    id: b.id as i32,
-                    label: format!("{} · {}", b.year, format_name(b.format, lang)).into(),
-                };
-                BookRow {
-                    title: last.title.as_str().into(),
-                    author: author_or_unknown(&last.author, lang),
-                    read: lang.read_in(&g.years()).into(),
-                    readings: model(g.readings.iter().map(reading).collect()),
-                }
-            })
-            .collect();
+        let rows = groups.iter().map(|g| book_row(g, lang)).collect();
         let key = if query.trim().is_empty() { "books" } else { "found" };
         let mut count = lang.count(key, groups.len());
         if readings > groups.len() {
             count = lang.fill("with_readings", &[("books", &count), ("n", &readings.to_string())]);
         }
         self.ui.set_count(count.into());
-        self.ui.set_library_empty(state.library.is_empty());
         self.ui.set_books(model(rows));
+    }
+
+    fn show_years(&self) {
+        let state = &mut *self.state.borrow_mut();
+        let (lang, ui) = (state.lang, &self.ui);
+        let years = state.library.years();
+        // The chosen year may be gone; then the newest one takes its place.
+        let at = years.iter().position(|y| Some(y.0) == state.year).unwrap_or(0);
+        let item = |(year, n): &(i32, usize)| GroupItem {
+            name: year.to_string().into(),
+            count: n.to_string().into(),
+        };
+        ui.set_groups(model(years.iter().map(item).collect()));
+        ui.set_group_index(at as i32);
+        let Some((year, count)) = years.get(at).copied() else { return ui.set_tiles(model(vec![])) };
+        state.year = Some(year);
+        let heading = [("year", &*year.to_string()), ("books", &*lang.count("books", count))];
+        ui.set_group_heading(lang.fill("year_heading", &heading).into());
+        let tile = |b: &&Book| tile(b, format_name(b.format, lang).into(), lang);
+        ui.set_tiles(model(state.library.in_year(year).iter().map(tile).collect()));
+    }
+
+    fn show_authors(&self) {
+        let state = &mut *self.state.borrow_mut();
+        let (lang, ui) = (state.lang, &self.ui);
+        let authors = state.library.authors();
+        let at = authors.iter().position(|a| Some(&a.key) == state.author.as_ref()).unwrap_or(0);
+        let item = |a: &library::Author| GroupItem {
+            name: author_or_unknown(&a.name, lang),
+            count: a.books.to_string().into(),
+        };
+        ui.set_groups(model(authors.iter().map(item).collect()));
+        ui.set_group_index(at as i32);
+        let Some(author) = authors.get(at) else { return ui.set_tiles(model(vec![])) };
+        state.author = Some(author.key.clone());
+        let name = author_or_unknown(&author.name, lang);
+        let heading = [("author", name.as_str()), ("books", &*lang.count("books", author.books))];
+        ui.set_group_heading(lang.fill("author_heading", &heading).into());
+        let years = |g: &Group| g.years().iter().map(i32::to_string).collect::<Vec<_>>().join(", ");
+        let tile = |g: &Group| tile(g.latest(), years(g), lang);
+        ui.set_tiles(model(state.library.by_author(&author.key).iter().map(tile).collect()));
+    }
+
+    fn select_group(&self, index: i32) {
+        {
+            let state = &mut *self.state.borrow_mut();
+            let index = index.max(0) as usize;
+            if self.ui.get_tab() == YEARS {
+                state.year = state.library.years().get(index).map(|y| y.0);
+            } else {
+                state.author = state.library.authors().into_iter().nth(index).map(|a| a.key);
+            }
+        }
+        self.refresh();
+    }
+
+    /// Opens a reading or, for a book read several times, the list of them.
+    fn open_tile(&self, index: i32) {
+        let Some(tile) = self.ui.get_tiles().row_data(index.max(0) as usize) else { return };
+        if self.ui.get_tab() == AUTHORS {
+            let state = self.state.borrow();
+            let author = state.author.as_deref().unwrap_or_default();
+            let groups = state.library.by_author(author);
+            if let Some(g) = groups.iter().find(|g| g.latest().id == i64::from(tile.id) && g.readings.len() > 1) {
+                self.ui.set_readings_book(book_row(g, state.lang));
+                return self.ui.set_readings_open(true);
+            }
+        }
+        self.open_editor(tile.id, false);
     }
 
     fn show_toast(self: &Rc<Self>, text: String, undo: bool) {
@@ -180,9 +264,21 @@ impl App {
 
     fn open_new(&self) {
         // "Not read yet" leads here: what was typed is most likely the title.
-        let nothing_found = self.ui.get_books().row_count() == 0;
+        let nothing_found = self.ui.get_tab() == 0 && self.ui.get_books().row_count() == 0;
         let title = if nothing_found { tidy(&self.ui.get_query()) } else { String::new() };
-        self.fill_editor(&Book::new(&title, "", this_year(), Format::Physical));
+        let mut book = Book::new(&title, "", this_year(), Format::Physical);
+        // From a tab, start with the year or author on screen.
+        let state = self.state.borrow();
+        match self.ui.get_tab() {
+            YEARS => book.year = state.year.unwrap_or(book.year),
+            AUTHORS => {
+                let chosen = state.library.authors().into_iter().find(|a| Some(&a.key) == state.author.as_ref());
+                book.author = chosen.map(|a| a.name).unwrap_or_default();
+            }
+            _ => {}
+        }
+        drop(state);
+        self.fill_editor(&book);
     }
 
     fn open_editor(&self, id: i32, again: bool) {
@@ -264,7 +360,16 @@ impl App {
             return ui.set_editor_error(lang.get("save_error").into());
         }
         ui.set_editor_open(false);
-        self.state.borrow_mut().deleted = None;
+        {
+            let mut state = self.state.borrow_mut();
+            state.deleted = None;
+            // The tab on screen follows the book just saved.
+            match self.ui.get_tab() {
+                YEARS => state.year = Some(book.year),
+                AUTHORS => state.author = Some(key(&book.author)),
+                _ => {}
+            }
+        }
         self.show_toast(lang.fill("saved", &[("title", &book.title)]), false);
         self.refresh();
     }
@@ -460,6 +565,34 @@ impl App {
             }
             Err(_) => self.ui.set_message(lang.get("export_error").into()),
         }
+    }
+}
+
+fn book_row(g: &Group, lang: Lang) -> BookRow {
+    let last = g.latest();
+    let reading = |b: &Book| Reading {
+        id: b.id as i32,
+        label: format!("{} · {}", b.year, format_name(b.format, lang)).into(),
+    };
+    BookRow {
+        title: last.title.as_str().into(),
+        author: author_or_unknown(&last.author, lang),
+        read: lang.read_in(&g.years()).into(),
+        readings: model(g.readings.iter().map(reading).collect()),
+    }
+}
+
+fn tile(book: &Book, note: String, lang: Lang) -> Tile {
+    // The same title always gets the same colour (FNV-1a hash).
+    let hash = key(&book.title)
+        .bytes()
+        .fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    Tile {
+        id: book.id as i32,
+        title: book.title.as_str().into(),
+        author: author_or_unknown(&book.author, lang),
+        note: note.into(),
+        hue: (hash % 360) as f32,
     }
 }
 

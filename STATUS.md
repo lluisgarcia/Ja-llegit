@@ -5,12 +5,12 @@ Where the work stands, so that it can be resumed at any time.
 ## Stages
 
 - [x] 1. Database, search, add/edit/delete, import and export
-- [ ] 2. "By year" and "By author" tabs
+- [x] 2. "By year" and "By author" tabs
 - [ ] 3. Languages (English, Spanish, Catalan), themes, text size, icon (show 3 options first), About
 - [ ] 4. Covers: Open Library, generated, chosen by the user
 - [ ] 5. Release build, README, licence
 
-Next: Lluis looks at stage 1 before the looks are polished.
+Next: stage 3. Lluis approved stage 1 and chooses the icon from three options.
 
 ## How to run
 
@@ -18,6 +18,7 @@ Next: Lluis looks at stage 1 before the looks are polished.
 - `cargo test` runs the tests.
 - `cargo run --example screenshots` uses the real window with invented
   books and saves pictures in `screenshots/` (not in the repository).
+- `cargo run --example screenshots -- many` times each view with 3,000 books.
 - `cargo build --release` makes `target/release/JaLlegit.exe`.
 - The variable `JA_LLEGIT_DATA` chooses another data folder.
 
@@ -31,7 +32,7 @@ Next: Lluis looks at stage 1 before the looks are polished.
 | `src/xlsx.rs` | Excel import and export |
 | `src/app.rs` | Connects the screens with the library |
 | `src/i18n.rs`, `build.rs`, `lang/*.toml` | Texts; the build checks that all languages have the same keys |
-| `ui/*.slint` | Screens; colours and sizes in `theme.slint` |
+| `ui/*.slint` | Screens; colours and sizes in `theme.slint`, tabs in `browse.slint` |
 
 ## Decisions
 
@@ -42,6 +43,9 @@ Next: Lluis looks at stage 1 before the looks are polished.
   are shown together.
 - The title and the year are required; the author may be empty.
 - Years go from 1900 to the current one.
+- "By year" counts readings; "By author" counts different books, and a click on
+  a book read several times lists its readings.
+- After an internal error the app writes `data/error.log`, explains and closes.
 - An empty format counts as paper. A format that is not understood is imported
   as paper and listed in the report.
 - Adding a duplicate by hand warns and allows "Save anyway"; import always

@@ -132,6 +132,29 @@ fn edit_delete_and_undo() {
 }
 
 #[test]
+fn years_and_authors_are_counted() {
+    let l = library(&[
+        ("El camí de sal", "Àngela Puigverd", 2024),
+        ("El camí de sal", "Angela Puigverd", 2019),
+        ("Zones d'ombra", "Àngela Puigverd", 2024),
+        ("Nit de fars", "Pol Riudor", 2024),
+        ("Anònim", "", 2019),
+        ("Élitros", "Élia Bonmatí", 2019),
+    ]);
+    assert_eq!(l.years(), [(2024, 3), (2019, 3)]);
+    let in_2019: Vec<_> = l.in_year(2019).iter().map(|b| b.title.as_str()).collect();
+    assert_eq!(in_2019, ["Anònim", "El camí de sal", "Élitros"]);
+
+    // A re-read counts once for its author, and accents do not split authors.
+    let authors: Vec<_> = l.authors().into_iter().map(|a| (a.name, a.books)).collect();
+    let expected = [("Àngela Puigverd", 2), ("Élia Bonmatí", 1), ("Pol Riudor", 1), ("", 1)];
+    assert_eq!(authors, expected.map(|(n, c)| (n.to_string(), c)));
+    let books = l.by_author("angela puigverd");
+    assert_eq!(books.len(), 2);
+    assert_eq!(books[0].years(), [2019, 2024]);
+}
+
+#[test]
 fn text_with_braces_is_left_alone() {
     let text = Lang::new("en").fill("saved", &[("title", "A {year} apart")]);
     assert_eq!(text, "“A {year} apart” was saved.");

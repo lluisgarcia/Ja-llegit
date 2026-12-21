@@ -1,0 +1,210 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Label } from "parts.slint";
+
+export struct GroupItem { name: string, count: string }
+export struct Tile { id: int, title: string, author: string, note: string, hue: float }
+
+// The cover shown when a book has no picture: its title and author on a
+// colour of its own.
+component GeneratedCover inherits Rectangle {
+    in property <string> title;
+    in property <string> author;
+    in property <float> hue;
+
+    background: @linear-gradient(160deg, hsv(hue, 0.42, 0.62), hsv(hue, 0.55, 0.42));
+    Rectangle {  // The spine.
+        x: 0;
+        width: Theme.px(9);
+        background: #00000026;
+    }
+    VerticalLayout {
+        padding: Theme.px(12);
+        padding-left: Theme.px(20);
+        spacing: Theme.px(8);
+        Label {
+            vertical-stretch: 1;
+            text: root.title;
+            color: white;
+            font-size: Theme.px(16);
+            font-weight: 700;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+        Label {
+            text: root.author;
+            color: #ffffffd9;
+            font-size: Theme.px(12);
+            overflow: elide;
+        }
+    }
+}
+
+component BookTile inherits Rectangle {
+    in property <Tile> tile;
+    in property <bool> enabled;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: tile.title + ", " + tile.author + ", " + tile.note;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    VerticalLayout {
+        spacing: Theme.px(4);
+        Rectangle {
+            height: Theme.px(210);
+            border-radius: Theme.px(6);
+            clip: true;
+            GeneratedCover { title: root.tile.title; author: root.tile.author; hue: root.tile.hue; }
+            Rectangle {
+                border-radius: parent.border-radius;
+                border-width: scope.has-focus ? 3px : 0px;
+                border-color: Theme.text;
+                background: touch.has-hover ? #ffffff26 : transparent;
+            }
+        }
+        Label { text: root.tile.title; font-weight: 600; font-size: Theme.px(14); overflow: elide; }
+        Label { text: root.tile.note; color: Theme.soft-text; font-size: Theme.px(13); overflow: elide; }
+    }
+}
+
+// A list of years or authors on the left, the covers of the chosen one on
+// the right. Only the rows in sight are drawn, so long lists stay smooth.
+export component Browse inherits HorizontalLayout {
+    in property <string> label;
+    in property <length> list-width;
+    in property <[GroupItem]> items;
+    in-out property <int> selected;
+    in property <[Tile]> tiles;
+    in property <string> heading;
+    in property <bool> enabled;
+    callback select(int);
+    callback open(int);
+
+    property <length> item-height: Theme.px(40);
+    property <length> gap: Theme.px(16);
+    property <length> tile-width: Theme.px(150);
+    property <int> columns: max(1, floor((grid.visible-width - 14px + gap) / (tile-width + gap)));
+
+    function choose(index: int) {
+        if (index >= 0 && index < items.length && index != selected) {
+            root.select(index);
+        }
+    }
+    // Scrolls the list just enough to see the chosen line.
+    changed selected => {
+        grid.content-y = 0;
+        root.show-selected();
+    }
+    function show-selected() {
+        if (selected * item-height + names.content-y < 0) {
+            names.content-y = -selected * item-height;
+        } else if ((selected + 1) * item-height + names.content-y > names.visible-height) {
+            names.content-y = names.visible-height - (selected + 1) * item-height;
+        }
+    }
+
+    spacing: Theme.px(16);
+
+    side := Rectangle {
+        width: root.list-width;
+        background: Theme.card;
+        border-radius: Theme.px(10);
+        border-width: keys.has-focus ? 2px : 1px;
+        border-color: keys.has-focus ? Theme.accent : Theme.line;
+        clip: true;
+        keys := FocusScope {
+            enabled: root.enabled;
+            accessible-role: list;
+            accessible-label: root.label;
+            key-pressed(event) => {
+                if (event.text == Key.UpArrow) { root.choose(root.selected - 1); return accept; }
+                if (event.text == Key.DownArrow) { root.choose(root.selected + 1); return accept; }
+                if (event.text == Key.Home) { root.choose(0); return accept; }
+                if (event.text == Key.End) { root.choose(root.items.length - 1); return accept; }
+                return reject;
+            }
+            names := ListView {
+                x: 2px;
+                y: 2px;
+                width: parent.width - 4px;
+                height: parent.height - 4px;
+                changed visible-height => { root.show-selected(); }
+                for item[i] in root.items: Rectangle {
+                    property <bool> current: i == root.selected;
+                    height: root.item-height;
+                    background: current ? Theme.accent : item-touch.has-hover ? Theme.background : transparent;
+                    border-radius: Theme.px(6);
+                    accessible-role: list-item;
+                    accessible-label: item.name + ", " + item.count;
+                    accessible-item-index: i;
+                    accessible-item-selected: current;
+                    accessible-action-default => { if (root.enabled) { root.choose(i); } }
+                    item-touch := TouchArea {
+                        enabled: root.enabled;
+                        mouse-cursor: pointer;
+                        clicked => { keys.focus(); root.choose(i); }
+                    }
+                    HorizontalLayout {
+                        padding-left: Theme.px(14);
+                        padding-right: Theme.px(18);
+                        spacing: Theme.px(8);
+                        Label {
+                            text: item.name;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            font-weight: current ? 700 : 400;
+                            color: current ? Theme.accent-text : Theme.text;
+                        }
+                        Label {
+                            text: item.count;
+                            vertical-alignment: center;
+                            color: current ? Theme.accent-text : Theme.soft-text;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: Theme.px(10);
+        Label { text: root.heading; font-size: Theme.px(20); font-weight: 700; overflow: elide; }
+        grid := ListView {
+            vertical-stretch: 1;
+            for row in ceil(root.tiles.length / root.columns): Rectangle {
+                height: Theme.px(210 + 46) + root.gap;
+                for column in root.columns: Rectangle {
+                    property <int> index: row * root.columns + column;
+                    x: column * (root.tile-width + root.gap);
+                    y: 0;
+                    width: root.tile-width;
+                    height: parent.height - root.gap;
+                    if index < root.tiles.length: BookTile {
+                        tile: root.tiles[index];
+                        enabled: root.enabled;
+                        clicked => { root.open(index); }
+                    }
+                }
+            }
+        }
+    }
+}

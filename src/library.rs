@@ -2,7 +2,10 @@
 
 use crate::text::{key, search_key, tidy};
 use rusqlite::{Connection, params};
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::Path,
+};
 
 pub const MIN_YEAR: i32 = 1900;
 const SCHEMA_VERSION: i32 = 1;
@@ -55,6 +58,15 @@ impl Entry {
         let search = format!("{} {}", search_key(&book.title), search_key(&book.author));
         Entry { book, key, search }
     }
+}
+
+/// An author, with the number of different books read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Author {
+    /// Identifies the author; "" holds the books without one.
+    pub key: String,
+    pub name: String,
+    pub books: usize,
 }
 
 /// All the readings of one book, oldest first.
@@ -243,9 +255,16 @@ impl Library {
                 words.iter().all(|w| e.search.contains(w))
             }
         };
+        let mut groups = Self::group(self.entries.iter().filter(|e| matches(e)));
+        groups.sort_by_key(|g| std::cmp::Reverse((g.latest().year, g.latest().id)));
+        groups
+    }
+
+    /// Puts the readings of the same book together.
+    fn group<'a>(entries: impl Iterator<Item = &'a Entry>) -> Vec<Group> {
         let mut index: HashMap<&(String, String), usize> = HashMap::new();
         let mut groups: Vec<Group> = Vec::new();
-        for e in self.entries.iter().filter(|e| matches(e)) {
+        for e in entries {
             let at = *index.entry(&e.key).or_insert_with(|| {
                 groups.push(Group { readings: Vec::new() });
                 groups.len() - 1
@@ -255,8 +274,49 @@ impl Library {
         for g in &mut groups {
             g.readings.sort_by_key(|b| (b.year, b.id));
         }
-        groups.sort_by_key(|g| std::cmp::Reverse((g.latest().year, g.latest().id)));
         groups
+    }
+
+    /// Every year with readings and how many, newest first.
+    pub fn years(&self) -> Vec<(i32, usize)> {
+        let mut counts: BTreeMap<i32, usize> = BTreeMap::new();
+        for b in self.books() {
+            *counts.entry(b.year).or_default() += 1;
+        }
+        counts.into_iter().rev().collect()
+    }
+
+    /// The readings of one year, by title.
+    pub fn in_year(&self, year: i32) -> Vec<&Book> {
+        let mut found: Vec<&Entry> = self.entries.iter().filter(|e| e.book.year == year).collect();
+        found.sort_by_key(|e| &e.key);
+        found.into_iter().map(|e| &e.book).collect()
+    }
+
+    /// Every author, in alphabetical order; books without author come last.
+    pub fn authors(&self) -> Vec<Author> {
+        let mut found: BTreeMap<&str, (&str, HashSet<&str>)> = BTreeMap::new();
+        for e in &self.entries {
+            let author = found.entry(&e.key.1).or_default();
+            // The spelling used last is the one shown.
+            author.0 = &e.book.author;
+            author.1.insert(&e.key.0);
+        }
+        let mut authors: Vec<Author> = found
+            .into_iter()
+            .map(|(key, (name, titles))| Author { key: key.into(), name: name.into(), books: titles.len() })
+            .collect();
+        if authors.first().is_some_and(|a| a.key.is_empty()) {
+            authors.rotate_left(1);
+        }
+        authors
+    }
+
+    /// The books of one author, by title, each with all its readings.
+    pub fn by_author(&self, author_key: &str) -> Vec<Group> {
+        let mut found: Vec<&Entry> = self.entries.iter().filter(|e| e.key.1 == author_key).collect();
+        found.sort_by_key(|e| &e.key);
+        Self::group(found.into_iter())
     }
 
     pub fn setting(&self, name: &str) -> Option<String> {
